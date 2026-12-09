@@ -9,3 +9,15 @@ dist/
 .DS_Store
 *.log
 packages/db/.lsdb-tokens.json
+
+# Native apps
+*.xcodeproj
+xcuserdata/
+DerivedData/
+apps/ios/Local.xcconfig
+apps/android/local.properties
+apps/android/.gradle/
+apps/android/**/build/
+*.jks
+*.keystore
+.idea/
