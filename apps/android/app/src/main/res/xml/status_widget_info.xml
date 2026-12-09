@@ -2,6 +2,7 @@
 <!-- updatePeriodMillis=0: refreshes are driven by WorkManager (RefreshWorker), not the system timer. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/widget_description"
+    android:previewImage="@drawable/widget_preview"
     android:minWidth="110dp"
     android:minHeight="110dp"
     android:minResizeWidth="110dp"
