@@ -5,3 +5,12 @@ export type { PingLog, PingStatus } from "./ping-log";
 export type { Command, CommandStatus } from "./command";
 export type { SettingRow } from "./setting";
 export type { SeoSegmentKey, SeoCheckStatus, SeoCheckResult, SeoSegmentScores } from "./seo";
+
+export type {
+  WidgetBackendState,
+  WidgetDeployState,
+  WidgetOverall,
+  WidgetProject,
+  WidgetTotals,
+  WidgetSummary,
+} from "./widget";

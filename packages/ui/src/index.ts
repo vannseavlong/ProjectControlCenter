@@ -79,3 +79,5 @@ export { AreaTrendChart } from "./AreaTrendChart";
 export type { AreaTrendChartProps, AreaTrendPoint } from "./AreaTrendChart";
 export { DonutChart } from "./DonutChart";
 export type { DonutChartProps, DonutChartSlice } from "./DonutChart";
+export { CoreGauge } from "./CoreGauge";
+export type { CoreGaugeProps, CoreGaugeTone } from "./CoreGauge";

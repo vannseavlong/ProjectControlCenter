@@ -35,5 +35,9 @@ export default defineTable({
     // Unset on rows that have never been reordered; GET /api/projects sorts those after the
     // ordered ones, alphabetically, so legacy rows keep their old name order.
     sort_order: number(),
+    // Latest Vercel readyState (lowercased), written by the health-check cron so the widget
+    // summary endpoint never has to call Vercel live. Unset until the first cron run.
+    deploy_state: string(),
+    deploy_checked: date(),
   },
 });

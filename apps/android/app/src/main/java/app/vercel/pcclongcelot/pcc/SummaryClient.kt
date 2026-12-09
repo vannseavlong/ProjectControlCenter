@@ -1,0 +1,54 @@
+package app.vercel.pcclongcelot.pcc
+
+import android.content.Context
+import java.net.HttpURLConnection
+import java.net.URL
+
+class SummaryException(message: String) : Exception(message)
+
+object SummaryClient {
+    /** `GET {base}/api/widget/summary` with the widget bearer token. Blocking — call from a worker/IO dispatcher. */
+    fun fetch(credentials: Credentials, limit: Int = 12): WidgetSummary {
+        val url = URL("${credentials.baseUrl.trim().trimEnd('/')}/api/widget/summary?limit=$limit")
+        val conn = url.openConnection() as HttpURLConnection
+        try {
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 20_000
+            conn.setRequestProperty("Authorization", "Bearer ${credentials.token}")
+            when (val code = conn.responseCode) {
+                200 -> Unit
+                401 -> throw SummaryException("Token rejected")
+                else -> throw SummaryException("HTTP $code")
+            }
+            val summary = WidgetSummary.parse(conn.inputStream.bufferedReader().use { it.readText() })
+            if (summary.version != SUPPORTED_VERSION) throw SummaryException("Update app")
+            return summary
+        } finally {
+            conn.disconnect()
+        }
+    }
+}
+
+/** Last good snapshot (no secrets in it) plus the last refresh error, so a failed refresh shows stale data, not blank. */
+object SnapshotCache {
+    private const val PREFS = "pcc_cache"
+
+    fun save(context: Context, summary: WidgetSummary, rawJson: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("summary", rawJson).remove("error").apply()
+    }
+
+    fun saveError(context: Context, message: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("error", message).apply()
+    }
+
+    fun load(context: Context): WidgetSummary? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("summary", null)?.let {
+            runCatching { WidgetSummary.parse(it) }.getOrNull()
+        }
+
+    fun lastError(context: Context): String? = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("error", null)
+
+    fun clear(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+    }
+}

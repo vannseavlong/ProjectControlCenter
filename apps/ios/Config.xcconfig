@@ -1,0 +1,9 @@
+// Identifiers live here (and only here). Change BEFORE the first signed install — changing a
+// bundle ID or App Group later means reinstalling and losing the shared keychain.
+APP_BUNDLE_ID = app.vercel.pcclongcelot
+APP_GROUP_ID = group.app.vercel.pcclongcelot
+// "//" would start an xcconfig comment, hence the $() trick.
+DEFAULT_APP_URL = https:/$()/pcclongcelot.vercel.app
+
+// Your Apple team lives in Local.xcconfig (gitignored): DEVELOPMENT_TEAM = ABCDE12345
+#include? "Local.xcconfig"

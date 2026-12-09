@@ -15,6 +15,11 @@ async function fetchJson<T>(input: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+export interface WidgetTokenStatus {
+  configured: boolean;
+  createdAt: string | null;
+}
+
 export interface CreateProjectInput {
   project_name: string;
   type: ProjectType;
@@ -171,6 +176,12 @@ export const api = {
   },
   pingLogs: {
     list: () => fetchJson<{ pingLogs: PingLog[] }>("/api/ping-logs").then((r) => r.pingLogs),
+  },
+  widgetToken: {
+    status: () => fetchJson<WidgetTokenStatus>("/api/widget-admin/token"),
+    /** Creates or rotates — the raw `token` is only ever returned by this call. */
+    create: () => fetchJson<{ token: string; createdAt: string }>("/api/widget-admin/token", { method: "POST" }),
+    revoke: () => fetchJson<WidgetTokenStatus>("/api/widget-admin/token", { method: "DELETE" }),
   },
   settings: {
     list: () => fetchJson<{ settings: SettingSummary[] }>("/api/settings").then((r) => r.settings),

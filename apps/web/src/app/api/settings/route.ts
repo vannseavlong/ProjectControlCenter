@@ -1,5 +1,6 @@
 import { settingsTable } from "@pcc/db";
 import type { SettingRow } from "@pcc/types";
+import { WIDGET_TOKEN_KEY_PREFIX } from "@/lib/widget/token";
 import { apiError, apiOk, withApiErrorHandling } from "@/lib/api-response";
 
 interface SettingInput {
@@ -86,6 +87,10 @@ export async function POST(request: Request) {
         );
       }
       inputs.push(parsed);
+    }
+
+    if (inputs.some((input) => input.key.startsWith(WIDGET_TOKEN_KEY_PREFIX))) {
+      return apiError(400, "Widget token settings are managed via /api/widget-admin/token");
     }
 
     const results: SettingRow[] = [];

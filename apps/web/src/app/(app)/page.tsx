@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Activity, Server, Globe, Users, Timer, CheckCircle2 } from "lucide-react";
-import { AreaTrendChart, Card, DonutChart, EmptyState, Skeleton, StatusDot, type DonutChartSlice } from "@pcc/ui";
+import { AreaTrendChart, Card, CoreGauge, DonutChart, EmptyState, Skeleton, StatusDot, type DonutChartSlice } from "@pcc/ui";
 import type { PingLog } from "@pcc/types";
 import { useDeployStatuses, useProjects } from "@/hooks/useProjects";
 import { useAgents } from "@/hooks/useAgents";
@@ -120,9 +120,26 @@ export default function DashboardPage() {
     { key: "unknown", label: "Unknown", value: statusCounts.unknown, tone: "unknown" },
   ];
 
+  const totalProjects = liveTones.length;
+  const overallTone = statusCounts.down > 0 ? "down" : statusCounts.sleeping + statusCounts.unknown > 0 ? "sleeping" : "up";
+
   return (
     <div className="space-y-6">
       <h1 className="text-2xl font-semibold">Dashboard</h1>
+
+      <div className="hud-panel hud-brackets hud-scan flex flex-wrap items-center gap-6 p-4">
+        <CoreGauge value={statusCounts.up} total={totalProjects} tone={overallTone} />
+        <dl className="grid flex-1 grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-4">
+          {(["up", "sleeping", "down", "unknown"] as const).map((key) => (
+            <div key={key}>
+              <dt className="hud-label">{key}</dt>
+              <dd className="font-mono text-2xl font-semibold" style={{ color: `oklch(var(--status-${key}))` }}>
+                {statusCounts[key]}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         <SummaryCard

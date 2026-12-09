@@ -2,11 +2,29 @@ import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth/session";
 
 /** `/api/cron/**` has its own `CRON_SECRET` bearer-token gate (see that route) — no browser session to check there. */
-const PUBLIC_PREFIXES = ["/login", "/api/auth", "/api/cron"];
+const PUBLIC_PREFIXES = [
+  "/login",
+  "/api/auth",
+  "/api/cron",
+  // PWA assets: must load without a session (the browser fetches the manifest and registers the
+  // service worker before/without login). They contain no user data.
+  "/manifest.webmanifest",
+  "/sw.js",
+  "/icons",
+  "/offline",
+];
+
+/**
+ * `/api/widget/**` (read-only summary) is gated by its own revocable bearer token inside the
+ * route — widgets can't hold a browser session. Deliberately does NOT cover `/api/widget-admin`
+ * (token create/revoke), which stays behind the session cookie. Token hashing needs node:crypto,
+ * so the check lives in the route handler, not here on the Edge.
+ */
+const BEARER_PREFIXES = ["/api/widget"];
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  if (PUBLIC_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))) {
+  if ([...PUBLIC_PREFIXES, ...BEARER_PREFIXES].some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))) {
     return NextResponse.next();
   }
 
