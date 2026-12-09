@@ -2,7 +2,17 @@ import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth/session";
 
 /** `/api/cron/**` has its own `CRON_SECRET` bearer-token gate (see that route) — no browser session to check there. */
-const PUBLIC_PREFIXES = ["/login", "/api/auth", "/api/cron"];
+const PUBLIC_PREFIXES = [
+  "/login",
+  "/api/auth",
+  "/api/cron",
+  // PWA assets: must load without a session (the browser fetches the manifest and registers the
+  // service worker before/without login). They contain no user data.
+  "/manifest.webmanifest",
+  "/sw.js",
+  "/icons",
+  "/offline",
+];
 
 /**
  * `/api/widget/**` (read-only summary) is gated by its own revocable bearer token inside the

@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Providers } from "@/components/Providers";
 import "./globals.css";
 
@@ -13,8 +13,19 @@ const title = "Project Control Center";
 const description =
   "Mission Control for your projects: Render backend uptime, Vercel deploy status, and a roster of Claude Code agents, backed by Google Sheets.";
 
+export const viewport: Viewport = {
+  themeColor: "#0b1020",
+  colorScheme: "dark",
+};
+
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
+  applicationName: "PCC",
+  appleWebApp: { capable: true, title: "PCC", statusBarStyle: "black-translucent" },
+  icons: {
+    icon: [{ url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }],
+    apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180" }],
+  },
   title,
   description,
   openGraph: {
