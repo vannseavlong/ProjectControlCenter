@@ -57,3 +57,24 @@ enum SnapshotCache {
         if let url = fileURL { try? FileManager.default.removeItem(at: url) }
     }
 }
+
+extension SummaryClient {
+    /// `POST {base}/api/widget/wake` — can take up to ~60s while Render services boot.
+    static func wakeAll(_ credentials: Credentials) async throws -> (woken: Int, total: Int) {
+        guard var components = URLComponents(string: credentials.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))) else {
+            throw SummaryError.badURL
+        }
+        components.path = "/api/widget/wake"
+        guard let url = components.url else { throw SummaryError.badURL }
+
+        var request = URLRequest(url: url, timeoutInterval: 75)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(credentials.token)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 { throw SummaryError.unauthorized }
+        guard status == 200 else { throw SummaryError.http(status) }
+        let obj = try JSONSerialization.jsonObject(with: data) as? [String: Int]
+        return (obj?["woken"] ?? 0, obj?["total"] ?? 0)
+    }
+}

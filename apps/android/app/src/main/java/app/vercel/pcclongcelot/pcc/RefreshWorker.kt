@@ -61,3 +61,34 @@ class RefreshWorker(private val context: Context, params: WorkerParameters) : Co
         }
     }
 }
+
+/** Wakes all Render backends via the widget API, then refreshes the widget. Runs off the tap callback, which only gets a few seconds. */
+class WakeWorker(private val context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val credentials = EncryptedPrefsSecretStore(context).load()
+        if (credentials == null) {
+            SnapshotCache.setWakeState(context, "not set up")
+        } else {
+            try {
+                val (woken, total) = WakeClient.wakeAll(credentials)
+                SnapshotCache.setWakeState(context, "woke $woken/$total")
+                runCatching {
+                    val summary = SummaryClient.fetch(credentials)
+                    SnapshotCache.save(context, summary, summary.toJson())
+                }
+            } catch (e: Exception) {
+                SnapshotCache.setWakeState(context, (e.message ?: "failed").lowercase())
+            }
+        }
+        StatusWidget().updateAll(context)
+        return Result.success()
+    }
+
+    companion object {
+        fun start(context: Context) {
+            SnapshotCache.setWakeState(context, "waking")
+            val request = OneTimeWorkRequestBuilder<WakeWorker>().setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
+            WorkManager.getInstance(context).enqueueUniqueWork("pcc-wake", ExistingWorkPolicy.KEEP, request)
+        }
+    }
+}

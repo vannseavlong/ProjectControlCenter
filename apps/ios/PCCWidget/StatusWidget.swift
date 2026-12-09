@@ -1,4 +1,5 @@
 import SwiftUI
+import AppIntents
 import WidgetKit
 
 struct StatusEntry: TimelineEntry {
@@ -95,14 +96,17 @@ struct StatusWidgetView: View {
             }
         case .systemMedium:
             HStack(spacing: 10) {
-                CoreGauge(up: s.totals.up, total: s.totals.projects, overall: s.overall).frame(width: 110)
+                VStack(spacing: 4) {
+                    CoreGauge(up: s.totals.up, total: s.totals.projects, overall: s.overall).frame(width: 96)
+                    wakeButton
+                }
                 rows(s, count: 3)
             }
         default: // large
             VStack(spacing: 8) {
                 CoreGauge(up: s.totals.up, total: s.totals.projects, overall: s.overall).frame(height: 130)
-                rows(s, count: 6)
-                footer(s)
+                rows(s, count: 5)
+                HStack { wakeButton; footer(s) }
             }
         }
     }
@@ -116,6 +120,15 @@ struct StatusWidgetView: View {
             }
             if s.projects.isEmpty { Text("NO PROJECTS").font(.system(size: 10, design: .monospaced)).foregroundStyle(pal.dim) }
         }
+    }
+
+    private var wakeButton: some View {
+        Button(intent: WakeAllIntent()) {
+            Text("⚡ WAKE ALL").font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(pal.accent)
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .overlay(CornerBrackets(length: 5).stroke(pal.accent.opacity(0.85), lineWidth: 1.1))
+        }
+        .buttonStyle(.plain)
     }
 
     private func footer(_ s: WidgetSummary) -> some View {

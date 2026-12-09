@@ -101,7 +101,8 @@ on iOS Safari (Share → Add to Home Screen). It still requires the normal singl
 you opened before reopen offline with their last synced data; signing out wipes that cache.
 
 **Widget token.** Widgets can't hold a browser session, so they use a long-lived, revocable,
-read-only token (it can only read project names and statuses).
+token. It can read project names and statuses and trigger "Wake all" for Render backends (30 s
+cooldown) — nothing else.
 
 1. Sign in → **Settings → Widget access → Create token**.
 2. Copy the **setup string** (`pcc1.…`) — the token is shown **once**; only its SHA-256 hash is stored
@@ -111,7 +112,7 @@ read-only token (it can only read project names and statuses).
 Before first deploy run `pnpm --filter @pcc/db db:sync` once — it adds the `deploy_state` /
 `deploy_checked` columns the cron fills so the widget API never calls Vercel live.
 
-API: `GET /api/widget/summary` with `Authorization: Bearer <token>`; the response type is
+API: `GET /api/widget/summary` and `POST /api/widget/wake`, both with `Authorization: Bearer <token>`; the response type is
 `WidgetSummary` in [packages/types/src/widget.ts](packages/types/src/widget.ts) (sample:
 `packages/types/fixtures/widget-summary.json`). Swift and Kotlin models are hand-mirrored from it.
 

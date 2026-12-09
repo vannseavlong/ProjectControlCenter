@@ -29,6 +29,29 @@ object SummaryClient {
     }
 }
 
+object WakeClient {
+    /** `POST {base}/api/widget/wake` — can take up to ~60s while Render services boot. Blocking. */
+    fun wakeAll(credentials: Credentials): Pair<Int, Int> {
+        val conn = URL("${credentials.baseUrl.trim().trimEnd('/')}/api/widget/wake").openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 75_000
+            conn.setRequestProperty("Authorization", "Bearer ${credentials.token}")
+            when (val code = conn.responseCode) {
+                200 -> Unit
+                401 -> throw SummaryException("Token rejected")
+                429 -> throw SummaryException("Wait a moment")
+                else -> throw SummaryException("HTTP $code")
+            }
+            val o = org.json.JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+            return o.getInt("woken") to o.getInt("total")
+        } finally {
+            conn.disconnect()
+        }
+    }
+}
+
 /** Last good snapshot (no secrets in it) plus the last refresh error, so a failed refresh shows stale data, not blank. */
 object SnapshotCache {
     private const val PREFS = "pcc_cache"
@@ -45,6 +68,15 @@ object SnapshotCache {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("summary", null)?.let {
             runCatching { WidgetSummary.parse(it) }.getOrNull()
         }
+
+    /** Transient UI state for the wake button: "waking", "woke 3/3", or an error; null when idle. */
+    fun setWakeState(context: Context, state: String?) {
+        val e = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        if (state == null) e.remove("wake") else e.putString("wake", state)
+        e.apply()
+    }
+
+    fun wakeState(context: Context): String? = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("wake", null)
 
     fun lastError(context: Context): String? = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("error", null)
 

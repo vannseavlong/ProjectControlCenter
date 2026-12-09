@@ -13,12 +13,16 @@ import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.Image
 import androidx.glance.ImageProvider
+import androidx.glance.action.ActionParameters
 import androidx.glance.action.clickable
+import androidx.glance.appwidget.action.ActionCallback
+import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.provideContent
+import androidx.glance.appwidget.updateAll
 import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
@@ -43,6 +47,13 @@ private val SMALL = DpSize(110.dp, 110.dp)
 private val MEDIUM = DpSize(250.dp, 110.dp)
 private val LARGE = DpSize(250.dp, 250.dp)
 
+class WakeAction : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        WakeWorker.start(context)
+        StatusWidget().updateAll(context) // show "WAKING…" immediately
+    }
+}
+
 class StatusWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = StatusWidget()
 
@@ -64,7 +75,8 @@ class StatusWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val summary = SnapshotCache.load(context)
         val note = SnapshotCache.lastError(context)
-        provideContent { StatusContent(summary, note) }
+        val wake = SnapshotCache.wakeState(context)
+        provideContent { StatusContent(summary, note, wake) }
     }
 }
 
@@ -76,7 +88,7 @@ private fun mono(color: Int, size: Int, bold: Boolean = false) = TextStyle(
 )
 
 @Composable
-private fun StatusContent(summary: WidgetSummary?, note: String?) {
+private fun StatusContent(summary: WidgetSummary?, note: String?, wake: String?) {
     val context = LocalContext.current
     val size = LocalSize.current
     val dm = context.resources.displayMetrics
@@ -101,11 +113,19 @@ private fun StatusContent(summary: WidgetSummary?, note: String?) {
             size.height >= LARGE.height -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Gauge(summary, pal, 110.dp, scale)
                 Spacer(GlanceModifier.height(6.dp))
-                Rows(summary, pal, 6, scale)
-                Footer(summary, pal, note)
+                Rows(summary, pal, 5, scale)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    WakeButton(pal, wake, scale)
+                    Spacer(GlanceModifier.width(8.dp))
+                    Footer(summary, pal, note)
+                }
             }
             size.width >= MEDIUM.width -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Gauge(summary, pal, 96.dp, scale)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Gauge(summary, pal, 70.dp, scale)
+                    Spacer(GlanceModifier.height(2.dp))
+                    WakeButton(pal, wake, scale)
+                }
                 Spacer(GlanceModifier.width(8.dp))
                 Column(modifier = GlanceModifier.fillMaxWidth()) { Rows(summary, pal, 3, scale) }
             }
@@ -158,4 +178,26 @@ private fun Footer(s: WidgetSummary, pal: HudPalette, note: String?) {
         style = mono(if (note != null) pal.warn else pal.dim, 8),
         maxLines = 1,
     )
+}
+
+/** "Wake all" action chip: starts WakeWorker; shows WAKING… / WOKE n/N / the error until the next tap. */
+@Composable
+private fun WakeButton(pal: HudPalette, wake: String?, scale: Float) {
+    val frame = HudRenderer.brackets((90 * scale).toInt(), (20 * scale).toInt(), pal, scale)
+    val busy = wake == "waking"
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = GlanceModifier.width(90.dp).height(20.dp).background(ImageProvider(frame))
+            .let { if (busy) it else it.clickable(actionRunCallback<WakeAction>()) },
+    ) {
+        Text(
+            text = when {
+                busy -> "WAKING…"
+                wake != null -> wake.uppercase().take(12)
+                else -> "⚡ WAKE ALL"
+            },
+            style = mono(if (busy) pal.warn else pal.accent, 9, true),
+            maxLines = 1,
+        )
+    }
 }

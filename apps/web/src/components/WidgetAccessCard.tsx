@@ -48,8 +48,9 @@ export function WidgetAccessCard() {
         {!isLoading && <Badge variant="outline">{status?.configured ? "Active" : "Not set"}</Badge>}
       </div>
       <p className="text-sm text-muted-foreground">
-        A read-only token for the iOS and Android home-screen widgets. It can only read project names and
-        statuses. Only a hash is stored, so the token is shown once.
+        A token for the iOS and Android home-screen widgets. It can read project names and statuses and
+        trigger &quot;Wake all&quot; for your Render backends, nothing else. Only a hash is stored, so the token is
+        shown once.
       </p>
 
       {isLoading ? (
