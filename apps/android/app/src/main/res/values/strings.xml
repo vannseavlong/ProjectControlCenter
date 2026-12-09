@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">PCC Widgets</string>
+    <string name="widget_description">Backend uptime and deploy health at a glance.</string>
+</resources>

@@ -1,0 +1,161 @@
+package app.vercel.pcclongcelot.pcc
+
+import android.content.Context
+import android.content.Intent
+import android.content.res.Configuration
+import android.net.Uri
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.glance.GlanceId
+import androidx.glance.GlanceModifier
+import androidx.glance.Image
+import androidx.glance.ImageProvider
+import androidx.glance.action.clickable
+import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.SizeMode
+import androidx.glance.appwidget.action.actionStartActivity
+import androidx.glance.appwidget.provideContent
+import androidx.glance.background
+import androidx.glance.layout.Alignment
+import androidx.glance.layout.Box
+import androidx.glance.layout.Column
+import androidx.glance.layout.Row
+import androidx.glance.layout.Spacer
+import androidx.glance.layout.fillMaxSize
+import androidx.glance.layout.fillMaxWidth
+import androidx.glance.layout.height
+import androidx.glance.layout.padding
+import androidx.glance.layout.size
+import androidx.glance.layout.width
+import androidx.glance.LocalContext
+import androidx.glance.LocalSize
+import androidx.glance.text.FontFamily
+import androidx.glance.text.FontWeight
+import androidx.glance.text.Text
+import androidx.glance.text.TextStyle
+import androidx.glance.unit.ColorProvider
+
+private val SMALL = DpSize(110.dp, 110.dp)
+private val MEDIUM = DpSize(250.dp, 110.dp)
+private val LARGE = DpSize(250.dp, 250.dp)
+
+class StatusWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = StatusWidget()
+
+    override fun onEnabled(context: Context) {
+        super.onEnabled(context)
+        RefreshWorker.schedule(context)
+        RefreshWorker.refreshNow(context)
+    }
+
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        RefreshWorker.cancel(context)
+    }
+}
+
+class StatusWidget : GlanceAppWidget() {
+    override val sizeMode = SizeMode.Responsive(setOf(SMALL, MEDIUM, LARGE))
+
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val summary = SnapshotCache.load(context)
+        val note = SnapshotCache.lastError(context)
+        provideContent { StatusContent(summary, note) }
+    }
+}
+
+private fun mono(color: Int, size: Int, bold: Boolean = false) = TextStyle(
+    color = ColorProvider(Color(color)),
+    fontSize = size.sp,
+    fontFamily = FontFamily.Monospace,
+    fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
+)
+
+@Composable
+private fun StatusContent(summary: WidgetSummary?, note: String?) {
+    val context = LocalContext.current
+    val size = LocalSize.current
+    val dm = context.resources.displayMetrics
+    val density = dm.density
+    val pal = HudPalette((context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES)
+
+    // Keep bitmaps modest — app widget RemoteViews have a hard memory budget.
+    val scale = minOf(density, 2f)
+    val panel = HudRenderer.panel((size.width.value * scale).toInt().coerceAtLeast(2), (size.height.value * scale).toInt().coerceAtLeast(2), pal, scale)
+    val open = Intent(Intent.ACTION_VIEW, Uri.parse(summary?.appUrl ?: BuildConfig.DEFAULT_APP_URL)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+    Box(
+        modifier = GlanceModifier.fillMaxSize().background(ImageProvider(panel)).clickable(actionStartActivity(open)).padding(10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (summary == null) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("PCC", style = mono(pal.accent, 14, true))
+                Text((note ?: "No data").uppercase(), style = mono(pal.dim, 10))
+            }
+        } else when {
+            size.height >= LARGE.height -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Gauge(summary, pal, 110.dp, scale)
+                Spacer(GlanceModifier.height(6.dp))
+                Rows(summary, pal, 6, scale)
+                Footer(summary, pal, note)
+            }
+            size.width >= MEDIUM.width -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Gauge(summary, pal, 96.dp, scale)
+                Spacer(GlanceModifier.width(8.dp))
+                Column(modifier = GlanceModifier.fillMaxWidth()) { Rows(summary, pal, 3, scale) }
+            }
+            else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Gauge(summary, pal, 80.dp, scale)
+                Footer(summary, pal, note)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Gauge(s: WidgetSummary, pal: HudPalette, dim: androidx.compose.ui.unit.Dp, scale: Float) {
+    val px = (dim.value * scale).toInt()
+    Box(contentAlignment = Alignment.Center, modifier = GlanceModifier.size(dim)) {
+        Image(
+            provider = ImageProvider(HudRenderer.gauge(px, s.totals.up, s.totals.projects, s.overall, pal)),
+            contentDescription = "${s.totals.up} of ${s.totals.projects} healthy",
+            modifier = GlanceModifier.size(dim),
+        )
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("${s.totals.up}/${s.totals.projects}", style = mono(pal.ink, (dim.value * 0.2f).toInt(), true))
+            Text("HEALTH", style = mono(pal.dim, (dim.value * 0.065f).toInt().coerceAtLeast(7)))
+        }
+    }
+}
+
+@Composable
+private fun Rows(s: WidgetSummary, pal: HudPalette, count: Int, scale: Float) {
+    val frame = HudRenderer.brackets((200 * scale).toInt(), (26 * scale).toInt(), pal, scale)
+    s.projects.take(count).forEach { p ->
+        val tone = pal.of(p.health)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = GlanceModifier.fillMaxWidth().height(26.dp).background(ImageProvider(frame)).padding(horizontal = 8.dp),
+        ) {
+            Text("● ", style = mono(tone, 10))
+            Text(p.name.uppercase(), style = mono(pal.ink, 11, true), maxLines = 1, modifier = GlanceModifier.defaultWeight())
+            Text(p.telemetry, style = mono(tone, 9), maxLines = 1)
+        }
+        Spacer(GlanceModifier.height(4.dp))
+    }
+    if (s.projects.isEmpty()) Text("NO PROJECTS", style = mono(pal.dim, 10))
+}
+
+@Composable
+private fun Footer(s: WidgetSummary, pal: HudPalette, note: String?) {
+    Text(
+        text = if (note != null) "STALE · ${note.uppercase()}" else "SYS ${s.overall.uppercase()}",
+        style = mono(if (note != null) pal.warn else pal.dim, 8),
+        maxLines = 1,
+    )
+}
