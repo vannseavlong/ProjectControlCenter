@@ -1,5 +1,6 @@
 "use client";
 
+import { clearOfflineData } from "@/lib/offline";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { LogOut, Rocket } from "lucide-react";
@@ -31,6 +32,7 @@ export function AppSidebar({ mobileOpen, onClose }: AppSidebarProps) {
 
   async function handleSignOut() {
     await fetch("/api/auth/logout", { method: "POST" });
+    await clearOfflineData();
     router.push("/login");
     router.refresh();
   }
