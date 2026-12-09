@@ -1103,3 +1103,12 @@ Freeform notes, FYIs, heads-up on breaking changes — anything that doesn't fit
   is unaffected until someone reorders it. UI uses `@dnd-kit/core` + `@dnd-kit/sortable` with a
   grip handle (drag only from the handle; keyboard reorder supported) and an optimistic
   `useReorderProjects` that rolls back on failure.
+- `2026-12-10` — web+types+db (branch `feat/pwa-widgets`): **Shared-package changes.** New
+  `packages/types/src/widget.ts` (`WidgetSummary` contract, mirrored by hand in Swift/Kotlin) and two
+  new optional `projects` columns, `deploy_state` + `deploy_checked`, written by the cron for the
+  widget API — **run `pnpm --filter @pcc/db db:sync` before deploying** (the cron write is
+  try/caught, so a missing column degrades to `unknown` instead of failing the uptime check). New
+  routes: `GET /api/widget/summary` (bearer widget token, public to `proxy.ts` via `/api/widget`)
+  and session-only `/api/widget-admin/token`. Token = random, SHA-256 hash stored in `settings`
+  (`widget_token_*` keys; `/api/settings` POST now refuses those keys). PWA assets
+  (`/manifest.webmanifest`, `/sw.js`, `/icons`, `/offline`) added to the proxy's public list.
