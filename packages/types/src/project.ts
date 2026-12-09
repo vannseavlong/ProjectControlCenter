@@ -26,4 +26,7 @@ export interface Project extends WithTimestamps {
   seo_last_analyzed?: string;
   /** Drag-and-drop display position, ascending within a `type` — unset until first reordered. */
   sort_order?: number;
+  /** Latest Vercel deploy state, written by the health-check cron for the widget API (frontends only). */
+  deploy_state?: string;
+  deploy_checked?: string;
 }

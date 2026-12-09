@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-10T09:30:00.000Z",
+  "overall": "degraded",
+  "totals": { "projects": 4, "up": 2, "down": 0, "sleeping": 1, "unknown": 1 },
+  "projects": [
+    { "id": "p_api", "name": "core-api", "type": "backend", "backend": "sleeping", "responseMs": null, "deploy": null, "updatedAt": "2026-12-10T09:20:00.000Z" },
+    { "id": "p_web", "name": "marketing-site", "type": "frontend", "backend": null, "responseMs": null, "deploy": "ready", "updatedAt": "2026-12-10T09:20:00.000Z" },
+    { "id": "p_auth", "name": "auth-service", "type": "backend", "backend": "up", "responseMs": 142, "deploy": null, "updatedAt": "2026-12-10T09:20:00.000Z" },
+    { "id": "p_docs", "name": "docs", "type": "frontend", "backend": null, "responseMs": null, "deploy": "unknown", "updatedAt": null }
+  ],
+  "appUrl": "https://pcclongcelot.vercel.app"
+}
