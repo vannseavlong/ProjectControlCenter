@@ -46,6 +46,7 @@ import androidx.glance.unit.ColorProvider
 private val SMALL = DpSize(110.dp, 110.dp)
 private val MEDIUM = DpSize(250.dp, 110.dp)
 private val LARGE = DpSize(250.dp, 250.dp)
+private val TALL = DpSize(250.dp, 360.dp)
 
 class WakeAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
@@ -70,7 +71,7 @@ class StatusWidgetReceiver : GlanceAppWidgetReceiver() {
 }
 
 class StatusWidget : GlanceAppWidget() {
-    override val sizeMode = SizeMode.Responsive(setOf(SMALL, MEDIUM, LARGE))
+    override val sizeMode = SizeMode.Responsive(setOf(SMALL, MEDIUM, LARGE, TALL))
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val summary = SnapshotCache.load(context)
@@ -110,15 +111,20 @@ private fun StatusContent(summary: WidgetSummary?, note: String?, wake: String?)
                 Text((note ?: "No data").uppercase(), style = mono(pal.dim, 10))
             }
         } else when {
-            size.height >= LARGE.height -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            // Every size shows: gauge, as many project rows as fit, the WAKE ALL chip and status.
+            // Row counts are budgeted against each size bucket's fixed height (rows are 30dp, chrome ~100dp) —
+            // Glance lays out for the bucket, not the live widget size, so overflowing it clips the bottom.
+            size.height >= TALL.height -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Gauge(summary, pal, 110.dp, scale)
                 Spacer(GlanceModifier.height(6.dp))
-                Rows(summary, pal, 5, scale)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    WakeButton(pal, wake, scale)
-                    Spacer(GlanceModifier.width(8.dp))
-                    Footer(summary, pal, note)
-                }
+                Rows(summary, pal, 6, scale)
+                ActionRow(summary, pal, note, wake, scale)
+            }
+            size.height >= LARGE.height -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Gauge(summary, pal, 76.dp, scale)
+                Spacer(GlanceModifier.height(4.dp))
+                Rows(summary, pal, 4, scale)
+                ActionRow(summary, pal, note, wake, scale)
             }
             size.width >= MEDIUM.width -> Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -130,8 +136,9 @@ private fun StatusContent(summary: WidgetSummary?, note: String?, wake: String?)
                 Column(modifier = GlanceModifier.fillMaxWidth()) { Rows(summary, pal, 3, scale) }
             }
             else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Gauge(summary, pal, 80.dp, scale)
-                Footer(summary, pal, note)
+                Gauge(summary, pal, 60.dp, scale)
+                Spacer(GlanceModifier.height(2.dp))
+                WakeButton(pal, wake, scale)
             }
         }
     }
@@ -199,5 +206,14 @@ private fun WakeButton(pal: HudPalette, wake: String?, scale: Float) {
             style = mono(if (busy) pal.warn else pal.accent, 9, true),
             maxLines = 1,
         )
+    }
+}
+
+@Composable
+private fun ActionRow(s: WidgetSummary, pal: HudPalette, note: String?, wake: String?, scale: Float) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        WakeButton(pal, wake, scale)
+        Spacer(GlanceModifier.width(8.dp))
+        Footer(s, pal, note)
     }
 }
