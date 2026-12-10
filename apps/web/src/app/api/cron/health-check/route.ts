@@ -1,6 +1,7 @@
 import { projectsTable } from "@pcc/db";
 import type { Project, ProjectStatus } from "@pcc/types";
 import { apiError, apiOk, withApiErrorHandling } from "@/lib/api-response";
+import { pingUrl } from "@/lib/reachability";
 import { getLatestDeployment } from "@/lib/vercel";
 import { recordPingResult } from "@/lib/ping-record";
 import { pingHealth } from "@/lib/render";
@@ -58,23 +59,49 @@ async function checkProject(project: Project): Promise<{ project_id: string; sta
  * reported in the response (`errors`) instead of being swallowed, so a cron run explains itself.
  */
 async function recordDeployStates() {
-  const report = { frontends: 0, recorded: 0, skippedNoVercelId: 0, errors: [] as string[] };
+  const report = { frontends: 0, recorded: 0, viaReachability: 0, unchanged: 0, errors: [] as string[] };
+  const REFRESH_AFTER_MS = 60 * 60 * 1000;
   try {
     const frontends = await projectsTable().findMany({ where: { type: "frontend" } });
     report.frontends = frontends.length;
-    for (const project of frontends) {
-      if (project.platform !== "vercel" || !project.vercel_project_id) {
-        report.skippedNoVercelId += 1;
+
+    // Resolve every project's state first (network only, concurrent), then write sequentially.
+    const resolved = await Promise.all(
+      frontends.map(async (project) => {
+        try {
+          if (project.platform === "vercel" && project.vercel_project_id) {
+            const deployment = await getLatestDeployment(project.vercel_project_id);
+            return deployment ? { project, state: deployment.readyState.toLowerCase(), viaPing: false } : null;
+          }
+          // No Vercel project ID (other hosting, or an ID not filled in): same bare-URL fallback the
+          // dashboard uses — reachable = "ready", anything else = "error".
+          if (!project.url) return null;
+          const reach = await pingUrl(project.url);
+          return { project, state: reach.ok ? "ready" : "error", viaPing: true };
+        } catch (err) {
+          report.errors.push(`${project.project_name}: ${err instanceof Error ? err.message.slice(0, 160) : "error"}`);
+          return null;
+        }
+      }),
+    );
+
+    for (const item of resolved) {
+      if (!item) continue;
+      const { project, state, viaPing } = item;
+      // Skip the Sheets write when nothing changed and the row was refreshed recently — keeps this
+      // route inside its time budget and the 60 writes/min quota.
+      const checkedAt = project.deploy_checked ? Date.parse(project.deploy_checked) : 0;
+      if (project.deploy_state === state && Date.now() - checkedAt < REFRESH_AFTER_MS) {
+        report.unchanged += 1;
         continue;
       }
       try {
-        const deployment = await getLatestDeployment(project.vercel_project_id);
-        if (!deployment) continue;
         await projectsTable().update({
           where: { _id: project._id },
-          data: { deploy_state: deployment.readyState.toLowerCase(), deploy_checked: new Date().toISOString() },
+          data: { deploy_state: state, deploy_checked: new Date().toISOString() },
         });
         report.recorded += 1;
+        if (viaPing) report.viaReachability += 1;
       } catch (err) {
         report.errors.push(`${project.project_name}: ${err instanceof Error ? err.message.slice(0, 160) : "error"}`);
       }
