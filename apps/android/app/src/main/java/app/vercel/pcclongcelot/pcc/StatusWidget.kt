@@ -103,7 +103,7 @@ private fun StatusContent(summary: WidgetSummary?, note: String?, wake: String?)
 
     Box(
         modifier = GlanceModifier.fillMaxSize().background(ImageProvider(panel)).clickable(actionStartActivity(open)).padding(10.dp),
-        contentAlignment = Alignment.Center,
+        contentAlignment = if (summary == null) Alignment.Center else Alignment.TopCenter,
     ) {
         if (summary == null) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -114,21 +114,22 @@ private fun StatusContent(summary: WidgetSummary?, note: String?, wake: String?)
             // Every size shows: gauge, as many project rows as fit, the WAKE ALL chip and status.
             // Row counts are budgeted against each size bucket's fixed height (rows are 30dp, chrome ~100dp) —
             // Glance lays out for the bucket, not the live widget size, so overflowing it clips the bottom.
+            // Big sizes: gauge + wake chip + status form a header at the TOP, project rows fill below.
+            // The launcher can give a widget less height than its size bucket, so anything that has to
+            // be clipped should be the lowest rows, never the button.
             size.height >= TALL.height -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Gauge(summary, pal, 110.dp, scale)
+                Header(summary, pal, note, wake, scale, 96.dp)
                 Spacer(GlanceModifier.height(6.dp))
                 Rows(summary, pal, 6, scale)
-                ActionRow(summary, pal, note, wake, scale)
             }
             size.height >= LARGE.height -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Gauge(summary, pal, 76.dp, scale)
+                Header(summary, pal, note, wake, scale, 70.dp)
                 Spacer(GlanceModifier.height(4.dp))
                 Rows(summary, pal, 4, scale)
-                ActionRow(summary, pal, note, wake, scale)
             }
             size.width >= MEDIUM.width -> Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Gauge(summary, pal, 70.dp, scale)
+                    Gauge(summary, pal, 70.dp, scale, wakeCaption(wake))
                     Spacer(GlanceModifier.height(2.dp))
                     WakeButton(pal, wake, scale)
                 }
@@ -136,7 +137,7 @@ private fun StatusContent(summary: WidgetSummary?, note: String?, wake: String?)
                 Column(modifier = GlanceModifier.fillMaxWidth()) { Rows(summary, pal, 3, scale) }
             }
             else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Gauge(summary, pal, 60.dp, scale)
+                Gauge(summary, pal, 60.dp, scale, wakeCaption(wake))
                 Spacer(GlanceModifier.height(2.dp))
                 WakeButton(pal, wake, scale)
             }
@@ -145,7 +146,7 @@ private fun StatusContent(summary: WidgetSummary?, note: String?, wake: String?)
 }
 
 @Composable
-private fun Gauge(s: WidgetSummary, pal: HudPalette, dim: androidx.compose.ui.unit.Dp, scale: Float) {
+private fun Gauge(s: WidgetSummary, pal: HudPalette, dim: androidx.compose.ui.unit.Dp, scale: Float, caption: String = "HEALTH") {
     val px = (dim.value * scale).toInt()
     Box(contentAlignment = Alignment.Center, modifier = GlanceModifier.size(dim)) {
         Image(
@@ -155,7 +156,7 @@ private fun Gauge(s: WidgetSummary, pal: HudPalette, dim: androidx.compose.ui.un
         )
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text("${s.totals.up}/${s.totals.projects}", style = mono(pal.ink, (dim.value * 0.2f).toInt(), true))
-            Text("HEALTH", style = mono(pal.dim, (dim.value * 0.065f).toInt().coerceAtLeast(7)))
+            Text(caption, style = mono(pal.dim, (dim.value * 0.065f).toInt().coerceAtLeast(7)))
         }
     }
 }
@@ -198,22 +199,26 @@ private fun WakeButton(pal: HudPalette, wake: String?, scale: Float) {
             .let { if (busy) it else it.clickable(actionRunCallback<WakeAction>()) },
     ) {
         Text(
-            text = when {
-                busy -> "WAKING…"
-                wake != null -> wake.uppercase().take(12)
-                else -> "⚡ WAKE ALL"
-            },
+            text = if (busy) "WAKING…" else "⚡ WAKE ALL",
             style = mono(if (busy) pal.warn else pal.accent, 9, true),
             maxLines = 1,
         )
     }
 }
 
+/** The wake result shows where the gauge says HEALTH, so the button itself always reads WAKE ALL. */
+private fun wakeCaption(wake: String?): String =
+    if (wake == null || wake == "waking") "HEALTH" else wake.uppercase().take(14)
+
 @Composable
-private fun ActionRow(s: WidgetSummary, pal: HudPalette, note: String?, wake: String?, scale: Float) {
+private fun Header(s: WidgetSummary, pal: HudPalette, note: String?, wake: String?, scale: Float, gauge: androidx.compose.ui.unit.Dp) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        WakeButton(pal, wake, scale)
-        Spacer(GlanceModifier.width(8.dp))
-        Footer(s, pal, note)
+        Gauge(s, pal, gauge, scale, wakeCaption(wake))
+        Spacer(GlanceModifier.width(10.dp))
+        Column {
+            Footer(s, pal, note)
+            Spacer(GlanceModifier.height(4.dp))
+            WakeButton(pal, wake, scale)
+        }
     }
 }

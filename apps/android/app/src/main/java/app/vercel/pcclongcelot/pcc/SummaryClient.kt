@@ -69,14 +69,20 @@ object SnapshotCache {
             runCatching { WidgetSummary.parse(it) }.getOrNull()
         }
 
-    /** Transient UI state for the wake button: "waking", "woke 3/3", or an error; null when idle. */
+    /** Transient wake state: "waking", "woke 3/3", or an error. Expires so it can never stick (waking: 2 min, result: 10 min). */
     fun setWakeState(context: Context, state: String?) {
         val e = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-        if (state == null) e.remove("wake") else e.putString("wake", state)
+        if (state == null) e.remove("wake").remove("wake_at") else e.putString("wake", state).putLong("wake_at", System.currentTimeMillis())
         e.apply()
     }
 
-    fun wakeState(context: Context): String? = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("wake", null)
+    fun wakeState(context: Context): String? {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val state = prefs.getString("wake", null) ?: return null
+        val age = System.currentTimeMillis() - prefs.getLong("wake_at", 0)
+        val maxAge = if (state == "waking") 2 * 60_000L else 10 * 60_000L
+        return if (age <= maxAge) state else null
+    }
 
     fun lastError(context: Context): String? = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("error", null)
 
