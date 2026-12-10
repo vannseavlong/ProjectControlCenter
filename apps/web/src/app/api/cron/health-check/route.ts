@@ -36,9 +36,9 @@ export async function GET(request: Request) {
       if (status) results.push(status);
     }
 
-    const deploysRecorded = await recordDeployStates();
+    const deploys = await recordDeployStates();
 
-    return apiOk({ checked: results.length, results, deploysRecorded });
+    return apiOk({ checked: results.length, results, deploys });
   });
 }
 
@@ -54,14 +54,19 @@ async function checkProject(project: Project): Promise<{ project_id: string; sta
 /**
  * Stores each Vercel frontend's latest deploy state so GET /api/widget/summary never calls Vercel
  * live. Best-effort: a missing token, a Vercel hiccup, or `deploy_state` columns not yet added to
- * the sheet (`pnpm --filter @pcc/db db:sync`) must never fail the uptime check above.
+ * the sheet (`pnpm --filter @pcc/db db:sync`) must never fail the uptime check above. Failures are
+ * reported in the response (`errors`) instead of being swallowed, so a cron run explains itself.
  */
-async function recordDeployStates(): Promise<number> {
-  let recorded = 0;
+async function recordDeployStates() {
+  const report = { frontends: 0, recorded: 0, skippedNoVercelId: 0, errors: [] as string[] };
   try {
-    const frontends = await projectsTable().findMany({ where: { type: "frontend", platform: "vercel" } });
+    const frontends = await projectsTable().findMany({ where: { type: "frontend" } });
+    report.frontends = frontends.length;
     for (const project of frontends) {
-      if (!project.vercel_project_id) continue;
+      if (project.platform !== "vercel" || !project.vercel_project_id) {
+        report.skippedNoVercelId += 1;
+        continue;
+      }
       try {
         const deployment = await getLatestDeployment(project.vercel_project_id);
         if (!deployment) continue;
@@ -69,13 +74,13 @@ async function recordDeployStates(): Promise<number> {
           where: { _id: project._id },
           data: { deploy_state: deployment.readyState.toLowerCase(), deploy_checked: new Date().toISOString() },
         });
-        recorded += 1;
-      } catch {
-        // skip this project, keep going
+        report.recorded += 1;
+      } catch (err) {
+        report.errors.push(`${project.project_name}: ${err instanceof Error ? err.message.slice(0, 160) : "error"}`);
       }
     }
-  } catch {
-    // roster read failed — nothing to record
+  } catch (err) {
+    report.errors.push(`roster: ${err instanceof Error ? err.message.slice(0, 160) : "error"}`);
   }
-  return recorded;
+  return report;
 }
