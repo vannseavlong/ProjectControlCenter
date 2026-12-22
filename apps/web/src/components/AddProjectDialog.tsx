@@ -28,6 +28,14 @@ interface AddProjectDialogProps {
   type: "backend" | "frontend";
   /** When present, the dialog edits this project (PATCH) instead of creating a new one (POST) — trigger renders as an edit icon button. */
   editingProject?: Project;
+  /**
+   * Controlled mode: when `open` is given the dialog renders no trigger of its own and is opened by
+   * the caller. Lets it live outside a DropdownMenu — React bubbles events from a portaled dialog
+   * up through its *React* ancestors, so a dialog nested inside a menu item has every click forward
+   * to that item's handler (which used to toggle the dialog shut on any click inside it).
+   */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
 const CONFIG = {
@@ -181,24 +189,29 @@ function ProjectForm({
   );
 }
 
-export function AddProjectDialog({ type, editingProject }: AddProjectDialogProps) {
+export function AddProjectDialog({ type, editingProject, open: controlledOpen, onOpenChange }: AddProjectDialogProps) {
   const isEditing = Boolean(editingProject);
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const isControlled = controlledOpen !== undefined;
+  const open = isControlled ? controlledOpen : internalOpen;
+  const setOpen = isControlled ? (onOpenChange ?? (() => {})) : setInternalOpen;
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        {isEditing ? (
-          <Button variant="ghost" className="h-8 px-2 text-xs" aria-label={`Edit ${editingProject?.project_name}`}>
-            <Pencil className="size-3.5" />
-          </Button>
-        ) : (
-          <Button>
-            <Plus className="size-4" />
-            {CONFIG[type].triggerLabel}
-          </Button>
-        )}
-      </DialogTrigger>
+      {isControlled ? null : (
+        <DialogTrigger asChild>
+          {isEditing ? (
+            <Button variant="ghost" className="h-8 px-2 text-xs" aria-label={`Edit ${editingProject?.project_name}`}>
+              <Pencil className="size-3.5" />
+            </Button>
+          ) : (
+            <Button>
+              <Plus className="size-4" />
+              {CONFIG[type].triggerLabel}
+            </Button>
+          )}
+        </DialogTrigger>
+      )}
       <DialogContent>
         <ProjectForm type={type} editingProject={editingProject} onDone={() => setOpen(false)} />
       </DialogContent>

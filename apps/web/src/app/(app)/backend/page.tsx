@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { GitFork, MoreVertical, Pencil, Search, Server, TriangleAlert, Trash2, Zap } from "lucide-react";
 import {
   Badge,
@@ -77,39 +77,15 @@ function HealthEndpointBadge({ hasHealthEndpoint }: { hasHealthEndpoint: boolean
   return <span className="text-xs text-muted-foreground">—</span>;
 }
 
-/**
- * `AddProjectDialog` owns its own `<Dialog>` and hardcodes its own pencil-icon trigger button — it
- * doesn't accept an external `trigger` prop the way `ConfirmDialog` does, and it's not a
- * ref-forwarding passthrough component, so it can't be composed with `DropdownMenuItem`'s `asChild`
- * the way `ConfirmDialog` is below. Instead: render its real trigger button off-screen (`hidden`,
- * but still a real DOM node — Dialog content itself renders via Portal regardless of an ancestor's
- * `display: none`) and forward the menu item's click to it. Combined with the same
- * `onSelect={(e) => e.preventDefault()}` trick used for Delete, this keeps the dropdown mounted long
- * enough for the forwarded click to actually open `AddProjectDialog`'s internal `Dialog`.
- */
-function EditProjectMenuItem({ project }: { project: Project }) {
-  const hiddenTriggerRef = useRef<HTMLSpanElement>(null);
-
-  return (
-    <DropdownMenuItem
-      onSelect={(e) => {
-        e.preventDefault();
-        hiddenTriggerRef.current?.querySelector("button")?.click();
-      }}
-    >
-      <Pencil className="size-4" aria-hidden />
-      Edit
-      <span ref={hiddenTriggerRef} className="hidden">
-        <AddProjectDialog type="backend" editingProject={project} />
-      </span>
-    </DropdownMenuItem>
-  );
-}
-
 function ProjectActionsMenu({ project }: { project: Project }) {
   const deleteProject = useDeleteProject();
+  // Edit dialog is rendered as a sibling of the menu (controlled), not inside a menu item: React
+  // bubbles events from a portaled dialog to its React ancestors, so nesting it in the item made
+  // every click inside the dialog (e.g. the health-endpoint checkbox) hit the item's handler.
+  const [editOpen, setEditOpen] = useState(false);
 
   return (
+    <>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" className="size-8 px-0" aria-label={`Actions for ${project.project_name}`}>
@@ -117,7 +93,10 @@ function ProjectActionsMenu({ project }: { project: Project }) {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <EditProjectMenuItem project={project} />
+        <DropdownMenuItem onSelect={() => setEditOpen(true)}>
+          <Pencil className="size-4" aria-hidden />
+          Edit
+        </DropdownMenuItem>
         <ConfirmDialog
           trigger={
             <DropdownMenuItem variant="destructive" onSelect={(e) => e.preventDefault()}>
@@ -131,6 +110,8 @@ function ProjectActionsMenu({ project }: { project: Project }) {
         />
       </DropdownMenuContent>
     </DropdownMenu>
+    <AddProjectDialog type="backend" editingProject={project} open={editOpen} onOpenChange={setEditOpen} />
+    </>
   );
 }
 

@@ -40,8 +40,9 @@ interface FetchResult {
 export interface PingResult extends FetchResult {
   /**
    * Whether the dedicated `/health` route itself answered — distinct from `ok`, which also
-   * counts a successful bare-`baseUrl` fallback. `true` if `/health` returned 2xx, `false` if it
-   * completed with a real non-2xx response (e.g. a plain 404 — the route just doesn't exist),
+   * counts a successful bare-`baseUrl` fallback. `true` if `/health` returned 2xx, `false` only if
+   * every health path answered 404/405/410 while the bare URL was reachable (the route really
+   * doesn't exist; a 5xx while the service wakes is inconclusive, not "no"),
    * `null` if the `/health` request timed out (inconclusive: the service may simply be asleep,
    * this says nothing about whether the route exists).
    */
@@ -66,6 +67,9 @@ async function fetchOnce(url: string, timeoutMs: number): Promise<FetchResult> {
 /** Dedicated health-route paths to try, in order, before falling back to the bare `baseUrl`. */
 const HEALTH_PATHS = ["/health", "/api/health"];
 
+/** HTTP statuses that mean "no such route" (as opposed to the service being down/waking). */
+const ROUTE_MISSING_STATUSES = new Set([404, 405, 410]);
+
 /**
  * Pings a deployed service's own health route (not the Render management API). Free-tier
  * Render services cold-start on any inbound request, so this same call doubles as the wake
@@ -81,15 +85,21 @@ const HEALTH_PATHS = ["/health", "/api/health"];
  */
 export async function pingHealth(baseUrl: string, timeoutMs = 10_000): Promise<PingResult> {
   let last: FetchResult | null = null;
+  // Only a "this route doesn't exist" answer counts as evidence of a missing health endpoint. A
+  // 5xx/502/503 (Render's proxy while a service wakes or redeploys), 429, or a network error says
+  // nothing about the route, so those leave `has_health_endpoint` untouched instead of flipping it
+  // to false.
+  let allRouteMissing = true;
   for (const path of HEALTH_PATHS) {
     const result = await fetchOnce(new URL(path, baseUrl).toString(), timeoutMs);
     if (result.ok) return { ...result, healthEndpointDetected: true };
     if (result.timedOut) return { ...result, healthEndpointDetected: null };
+    if (!result.statusCode || !ROUTE_MISSING_STATUSES.has(result.statusCode)) allRouteMissing = false;
     last = result;
   }
 
   const fallback = await fetchOnce(baseUrl, timeoutMs);
-  return { ...(fallback.ok ? fallback : last!), healthEndpointDetected: false };
+  return { ...(fallback.ok ? fallback : last!), healthEndpointDetected: allRouteMissing && fallback.ok ? false : null };
 }
 
 export interface WakeResult extends PingResult {
