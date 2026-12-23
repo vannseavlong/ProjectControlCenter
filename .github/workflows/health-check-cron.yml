@@ -1,13 +1,10 @@
 name: Backend health-check cron
 
-# Resolves plan-doc §10's cron decision: Vercel Cron's Hobby-plan tier only supports daily
-# triggers, which is too infrequent to keep a free-tier Render service (sleeps after ~15min
-# idle) warm. A GitHub Actions schedule can run every few minutes for free, so it's the default
-# trigger for apps/web's /api/cron/health-check route. Swap to Vercel Cron in vercel.json instead
-# if this project ever moves to a Pro plan.
+# The 10-minute schedule is disabled because the runs never succeeded; this now runs only when
+# triggered manually. To re-enable, add this back under `on:`
+#   schedule:
+#     - cron: "*/10 * * * *"
 on:
-  schedule:
-    - cron: "*/10 * * * *"
   workflow_dispatch: {}
 
 jobs:

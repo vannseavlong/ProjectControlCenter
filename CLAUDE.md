@@ -152,7 +152,8 @@ the full var list (`GOOGLE_OAUTH_CLIENT_ID/SECRET`, `AUTH_ALLOWED_EMAIL`, `AUTH_
 
 ### Cron & thumbnails — resolved open decisions from plan.md §10
 
-- **Cron:** GitHub Actions (`.github/workflows/health-check-cron.yml`, every 10 min, `CRON_SECRET`
+- **Cron:** the 10-minute schedule is currently disabled (manual `workflow_dispatch` only) because
+  its runs never succeeded. Original decision: GitHub Actions (`.github/workflows/health-check-cron.yml`, `CRON_SECRET`
   bearer auth against `GET /api/cron/health-check`) rather than Vercel Cron — Vercel's Hobby tier
   only allows daily schedules, too infrequent to keep a Render free-tier service warm.
 - **Site thumbnails:** neither self-hosted Puppeteer nor a paid screenshot API — each frontend
