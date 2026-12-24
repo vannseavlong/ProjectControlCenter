@@ -21,3 +21,6 @@ apps/android/**/build/
 *.jks
 *.keystore
 .idea/
+
+# Parallel task worktrees
+.worktrees/
