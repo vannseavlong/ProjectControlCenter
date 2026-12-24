@@ -19,8 +19,8 @@ agent is working on what. Dark-first "Mission Control" UI, live data, no separat
   store, gated behind email/password or Google OAuth login (single-user, allowlisted email).
 - **Portfolio overview** — priority, status, next milestone, blocker and decision due for each business, with a
   list of what needs attention first.
-- **Health checks from outside** — a GitHub Actions workflow calls the health-check endpoint. Its schedule is
-  switched off at the moment, so it runs only when started by hand (ARCHITECTURE.md §5).
+- **Health checks from outside** — a GitHub Actions workflow calls the health-check endpoint. It runs
+  every 4 hours, or by hand (ARCHITECTURE.md §5).
 
 **Current state:** see the feature status table in [ARCHITECTURE.md §6](./ARCHITECTURE.md).
 
@@ -41,7 +41,7 @@ agent is working on what. Dark-first "Mission Control" UI, live data, no separat
   perspective.
 - **Auth:** email/password (scrypt-hashed) and Google OAuth, both gated to one allowlisted email,
   enforced in Next.js middleware before any page renders.
-- **Scheduling:** GitHub Actions calls the health check. Manual runs only at the moment.
+- **Scheduling:** GitHub Actions calls the health check. Every 4 hours, or by hand.
 - **Monorepo tooling:** pnpm workspaces + Turborepo, shared ESLint/TypeScript/Tailwind config
   packages, a `packages/types` leaf package with zero runtime dependencies.
 
