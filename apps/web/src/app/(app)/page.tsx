@@ -1,56 +1,47 @@
 "use client";
 
+import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { Activity, Server, Globe, Users, Timer, CheckCircle2 } from "lucide-react";
+import { Activity, Server, Globe, Users, Timer, CheckCircle2, TriangleAlert } from "lucide-react";
 import { AreaTrendChart, Card, CoreGauge, DonutChart, EmptyState, Skeleton, StatusDot, type DonutChartSlice } from "@pcc/ui";
-import type { PingLog } from "@pcc/types";
 import { useDeployStatuses, useProjects } from "@/hooks/useProjects";
 import { useAgents } from "@/hooks/useAgents";
 import { usePingLogs } from "@/hooks/usePingLogs";
+import { currentStatus, isFresh, STALE_AFTER_HOURS } from "@/lib/freshness";
 import { formatRelativeTime, formatResponseTime, projectLiveTone } from "@/lib/format";
+import {
+  buildResponseTimeTrend,
+  failureStreak,
+  PING_WINDOW_DAYS,
+  pingPeriodLabel,
+  pingsInWindow,
+  pingStats,
+  REPEATED_FAILURES,
+} from "@/lib/ping-stats";
 import { pingStatusToTone } from "@/lib/status";
 
-const TREND_WINDOW_DAYS = 14;
-
-/** Buckets ping logs into daily average response times — days with no pings are omitted rather
- * than zero-filled, since a 0ms dip would misread as "instant response" instead of "no data". */
-function buildResponseTimeTrend(pingLogs: PingLog[] | undefined) {
-  if (!pingLogs || pingLogs.length === 0) return [];
-
-  const buckets = new Map<string, { sum: number; count: number }>();
-  const today = new Date();
-  for (let i = TREND_WINDOW_DAYS - 1; i >= 0; i--) {
-    const d = new Date(today);
-    d.setDate(d.getDate() - i);
-    buckets.set(d.toISOString().slice(0, 10), { sum: 0, count: 0 });
-  }
-
-  for (const log of pingLogs) {
-    if (log.response_time_ms === undefined) continue;
-    const key = log._created_at.slice(0, 10);
-    const bucket = buckets.get(key);
-    if (!bucket) continue;
-    bucket.sum += log.response_time_ms;
-    bucket.count += 1;
-  }
-
-  return Array.from(buckets.entries())
-    .filter(([, { count }]) => count > 0)
-    .map(([key, { sum, count }]) => ({
-      label: new Date(`${key}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" }),
-      value: Math.round(sum / count),
-    }));
+/** Re-renders on a timer so a status ages into "unknown" on an open page even when no new data arrives. */
+function useNow(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
 }
 
 function SummaryCard({
   icon: Icon,
   label,
   value,
+  hint,
   loading,
 }: {
   icon: typeof Server;
   label: string;
   value: string;
+  /** What the number covers, or how much of it is unknown. */
+  hint?: string;
   loading: boolean;
 }) {
   return (
@@ -61,18 +52,39 @@ function SummaryCard({
       <div>
         <p className="text-xs uppercase tracking-wide text-muted-foreground">{label}</p>
         {loading ? <Skeleton className="mt-1 h-6 w-16" /> : <p className="font-mono text-xl font-semibold">{value}</p>}
+        {hint && !loading ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
       </div>
     </Card>
   );
 }
 
+/** Attention line above the numbers, in the same card style as the rest of the page. */
+function Notice({ tone, children }: { tone: "down" | "sleeping"; children: ReactNode }) {
+  return (
+    <Card
+      role="status"
+      className={`flex items-start gap-3 text-sm ${tone === "down" ? "border-status-down/40" : "border-status-sleeping/40"}`}
+    >
+      <TriangleAlert
+        className={`mt-0.5 size-4 shrink-0 ${tone === "down" ? "text-status-down" : "text-status-sleeping"}`}
+        aria-hidden
+      />
+      <div className="min-w-0 break-words">{children}</div>
+    </Card>
+  );
+}
+
 export default function DashboardPage() {
+  const now = useNow();
   const { data: projects, isLoading: projectsLoading } = useProjects();
   const { data: agents, isLoading: agentsLoading } = useAgents();
   const { data: pingLogs, isLoading: pingLogsLoading } = usePingLogs();
 
   const backendProjects = projects?.filter((p) => p.type === "backend") ?? [];
-  const backendUp = backendProjects.filter((p) => p.status === "up").length;
+  // Stored by the last check, which may be days old, so it only counts while fresh.
+  const backendTones = backendProjects.map((p) => currentStatus(p.status, p.last_checked, now));
+  const backendUp = backendTones.filter((tone) => tone === "up").length;
+  const backendUnknown = backendTones.filter((tone) => tone === "unknown").length;
 
   // Frontend projects never get /health-pinged like backend services, so project.status is never
   // updated for them — Vercel's deployment readyState (or, for non-Vercel hosting, a bare-URL
@@ -80,37 +92,41 @@ export default function DashboardPage() {
   const frontendProjects = projects?.filter((p) => p.type === "frontend") ?? [];
   const frontendProjectsWithUrl = frontendProjects.filter((p) => p.vercel_project_id || p.url);
   const deployStatuses = useDeployStatuses(frontendProjectsWithUrl.map((p) => p._id));
-  const frontendLive = deployStatuses.filter(
-    (q) => projectLiveTone(q.data?.deployment, q.data?.reachability) === "up",
-  ).length;
+  const deployStatusByProjectId = new Map(frontendProjectsWithUrl.map((p, i) => [p._id, deployStatuses[i]]));
+  const frontendTones = frontendProjects.map((p) => {
+    const q = deployStatusByProjectId.get(p._id);
+    // Still loading or failed: unknown. React Query keeps the previous answer after a failed
+    // refetch, and while offline, so neither `data` alone nor success alone proves it is current.
+    if (!q?.isSuccess || !isFresh(q.dataUpdatedAt, now)) return "unknown" as const;
+    return projectLiveTone(q.data.deployment, q.data.reachability);
+  });
+  const frontendLive = frontendTones.filter((tone) => tone === "up").length;
+  const frontendUnknown = frontendTones.filter((tone) => tone === "unknown").length;
 
   const activeAgents = agents?.filter((a) => a.status === "active").length ?? 0;
 
   const projectById = new Map((projects ?? []).map((p) => [p._id, p]));
 
-  const responseTimes = (pingLogs ?? [])
-    .map((l) => l.response_time_ms)
-    .filter((v): v is number => v !== undefined);
-  const avgResponseTime = responseTimes.length
-    ? Math.round(responseTimes.reduce((a, b) => a + b, 0) / responseTimes.length)
-    : undefined;
-  const successRate =
-    pingLogs && pingLogs.length > 0
-      ? Math.round((pingLogs.filter((l) => l.status === "success").length / pingLogs.length) * 100)
-      : undefined;
-  const responseTimeTrend = buildResponseTimeTrend(pingLogs);
+  // Windowed again here because an offline copy can be days older than the response it came from.
+  const windowedPings = pingsInWindow(pingLogs ?? [], now);
+  const stats = pingStats(windowedPings);
+  const pingPeriod = pingPeriodLabel(pingLogs?.length ?? 0);
+  const responseTimeTrend = buildResponseTimeTrend(windowedPings, now);
 
-  // Same live-tone reasoning as the "Backend up"/"Frontend live" cards above: backend project.status
-  // is already a real health signal, but frontend needs projectLiveTone's deploy/reachability fallback.
-  const deployStatusByProjectId = new Map(frontendProjectsWithUrl.map((p, i) => [p._id, deployStatuses[i]]));
-  const liveTones = [
-    ...backendProjects.map((p) => p.status),
-    ...frontendProjects.map((p) => {
-      if (!p.vercel_project_id && !p.url) return "unknown" as const;
-      const q = deployStatusByProjectId.get(p._id);
-      return projectLiveTone(q?.data?.deployment, q?.data?.reachability);
-    }),
-  ];
+  // The projects and pings are fetched separately, so a service already back up may still have
+  // failures as its newest known pings: only name the ones whose status agrees.
+  const repeatedFailures = backendProjects.flatMap((p, i) => {
+    const streak = failureStreak(windowedPings, p._id, now);
+    return backendTones[i] !== "up" && streak >= REPEATED_FAILURES ? [{ project: p, streak }] : [];
+  });
+  const noRecentBackendCheck =
+    backendProjects.length > 0 && !backendProjects.some((p) => isFresh(p.last_checked, now));
+  const latestBackendCheck = backendProjects
+    .map((p) => p.last_checked)
+    .filter((checked): checked is string => Boolean(checked) && !Number.isNaN(Date.parse(checked ?? "")))
+    .sort((x, y) => Date.parse(y) - Date.parse(x))[0];
+
+  const liveTones = [...backendTones, ...frontendTones];
   const statusCounts = { up: 0, down: 0, sleeping: 0, unknown: 0 };
   for (const tone of liveTones) statusCounts[tone] += 1;
   const statusSlices: DonutChartSlice[] = [
@@ -121,11 +137,37 @@ export default function DashboardPage() {
   ];
 
   const totalProjects = liveTones.length;
-  const overallTone = statusCounts.down > 0 ? "down" : statusCounts.sleeping + statusCounts.unknown > 0 ? "sleeping" : "up";
+  // Nothing loaded yet (or nothing to watch) is not "all healthy".
+  const overallTone =
+    statusCounts.down > 0 ? "down" : totalProjects === 0 || statusCounts.up < totalProjects ? "sleeping" : "up";
 
   return (
     <div className="space-y-6">
       <h1 className="text-2xl font-semibold">Dashboard</h1>
+
+      {noRecentBackendCheck ? (
+        <Notice tone="sleeping">
+          <p className="font-medium text-foreground">No backend was checked in the last {STALE_AFTER_HOURS} hours</p>
+          <p className="text-muted-foreground">
+            {latestBackendCheck
+              ? `The latest check was ${formatRelativeTime(latestBackendCheck, now)}, so backend status is shown as unknown.`
+              : "No check has been recorded, so backend status is shown as unknown."}
+          </p>
+        </Notice>
+      ) : null}
+
+      {repeatedFailures.length > 0 ? (
+        <Notice tone="down">
+          <p className="font-medium text-foreground">Failing repeatedly</p>
+          <ul className="text-muted-foreground">
+            {repeatedFailures.map(({ project, streak }) => (
+              <li key={project._id}>
+                {project.project_name}: {streak} failed checks in a row
+              </li>
+            ))}
+          </ul>
+        </Notice>
+      ) : null}
 
       <div className="hud-panel hud-brackets hud-scan flex flex-wrap items-center gap-6 p-4">
         <CoreGauge value={statusCounts.up} total={totalProjects} tone={overallTone} />
@@ -134,7 +176,7 @@ export default function DashboardPage() {
             <div key={key}>
               <dt className="hud-label">{key}</dt>
               <dd className="font-mono text-2xl font-semibold" style={{ color: `oklch(var(--status-${key}))` }}>
-                {statusCounts[key]}
+                {projects ? statusCounts[key] : "—"}
               </dd>
             </div>
           ))}
@@ -145,32 +187,37 @@ export default function DashboardPage() {
         <SummaryCard
           icon={Server}
           label="Backend up"
-          value={`${backendUp} / ${backendProjects.length}`}
+          value={projects ? `${backendUp} / ${backendProjects.length}` : "—"}
+          hint={backendUnknown > 0 ? `${backendUnknown} unknown` : undefined}
           loading={projectsLoading}
         />
         <SummaryCard
           icon={Globe}
           label="Frontend live"
-          value={`${frontendLive} / ${frontendProjects.length}`}
+          value={projects ? `${frontendLive} / ${frontendProjects.length}` : "—"}
+          hint={frontendUnknown > 0 ? `${frontendUnknown} unknown` : undefined}
           loading={projectsLoading}
         />
         <SummaryCard icon={Users} label="Active agents" value={String(activeAgents)} loading={agentsLoading} />
         <SummaryCard
           icon={Activity}
           label="Pings logged"
-          value={String(pingLogs?.length ?? 0)}
+          value={pingLogs ? stats.count.toLocaleString("en-US") : "—"}
+          hint={pingPeriod}
           loading={pingLogsLoading}
         />
         <SummaryCard
           icon={Timer}
           label="Avg response"
-          value={formatResponseTime(avgResponseTime)}
+          value={formatResponseTime(stats.avgResponseMs)}
+          hint={pingPeriod}
           loading={pingLogsLoading}
         />
         <SummaryCard
           icon={CheckCircle2}
           label="Success rate"
-          value={successRate === undefined ? "—" : `${successRate}%`}
+          value={stats.successRate === undefined ? "—" : `${stats.successRate}%`}
+          hint={pingPeriod}
           loading={pingLogsLoading}
         />
       </div>
@@ -178,7 +225,7 @@ export default function DashboardPage() {
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <h2 className="text-sm font-semibold text-foreground">Response time trend</h2>
-          <p className="mb-4 text-xs text-muted-foreground">Daily average · last {TREND_WINDOW_DAYS} days</p>
+          <p className="mb-4 text-xs text-muted-foreground">Daily average without timeouts · {pingPeriod}</p>
           {pingLogsLoading ? (
             <Skeleton className="h-40 w-full" />
           ) : (
@@ -192,11 +239,11 @@ export default function DashboardPage() {
 
         <Card>
           <h2 className="text-sm font-semibold text-foreground">Live status</h2>
-          <p className="mb-4 text-xs text-muted-foreground">Across all projects, right now</p>
+          <p className="mb-4 text-xs text-muted-foreground">Backends as of the last {STALE_AFTER_HOURS} hours, sites right now</p>
           {projectsLoading ? (
             <Skeleton className="h-40 w-full" />
           ) : (
-            <DonutChart slices={statusSlices} centerLabel="Projects" emptyMessage="No projects yet." />
+            <DonutChart slices={statusSlices} centerLabel="Projects" emptyMessage={projects ? "No projects yet." : "Project data is unavailable."} />
           )}
         </Card>
       </div>
@@ -210,15 +257,15 @@ export default function DashboardPage() {
                 <Skeleton key={i} className="h-8 w-full" />
               ))}
             </div>
-          ) : !pingLogs || pingLogs.length === 0 ? (
+          ) : windowedPings.length === 0 ? (
             <EmptyState
               icon={Activity}
-              title="No pings yet"
+              title={pingLogs ? `No pings in the last ${PING_WINDOW_DAYS} days` : "Ping history is unavailable"}
               description="Health checks will show up here once a project is pinged or the cron job runs."
             />
           ) : (
             <ul className="space-y-1">
-              {pingLogs.slice(0, 10).map((log) => {
+              {windowedPings.slice(0, 10).map((log) => {
                 const project = projectById.get(log.project_id);
                 return (
                   <li key={log._id} className="flex items-center justify-between gap-3 rounded-md px-2 py-1.5 text-sm hover:bg-accent/40">
@@ -228,7 +275,7 @@ export default function DashboardPage() {
                     </div>
                     <div className="flex shrink-0 items-center gap-3 font-mono text-xs text-muted-foreground">
                       <span>{formatResponseTime(log.response_time_ms)}</span>
-                      <span>{formatRelativeTime(log._created_at)}</span>
+                      <span>{formatRelativeTime(log._created_at, now)}</span>
                     </div>
                   </li>
                 );
