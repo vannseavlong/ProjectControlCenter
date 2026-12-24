@@ -1,4 +1,4 @@
-import type { PingLog } from "@pcc/types";
+import type { PingLog, Project, ProjectStatus } from "@pcc/types";
 import { isFresh } from "./freshness";
 
 /** What `GET /api/ping-logs` returns, and so the period every ping number on screen covers. */
@@ -78,6 +78,31 @@ export function failureStreak(pingLogs: PingLog[], projectId: string, now: numbe
     .sort((a, b) => new Date(b._created_at).getTime() - new Date(a._created_at).getTime());
   const firstSuccess = recent.findIndex((log) => log.status === "success");
   return firstSuccess === -1 ? recent.length : firstSuccess;
+}
+
+const STATUS_BY_PING: Record<PingLog["status"], ProjectStatus> = { success: "up", timeout: "sleeping", error: "down" };
+/** One check writes its ping row a little after the time it puts in `last_checked`. */
+const SAME_CHECK_MS = 60_000;
+
+/**
+ * The newest thing known about a backend. The ping row and the project's status are separate sheet
+ * writes, so a status write can fail while the ping was saved. A clearly newer ping then wins, or a
+ * service that just went down would still read "up".
+ */
+export function lastKnown(
+  project: Pick<Project, "_id" | "status" | "last_checked">,
+  pingLogs: PingLog[],
+): Pick<Project, "status" | "last_checked"> {
+  let newest: PingLog | undefined;
+  let newestAt = project.last_checked ? Date.parse(project.last_checked) + SAME_CHECK_MS : 0;
+  if (Number.isNaN(newestAt)) newestAt = 0;
+  for (const log of pingLogs) {
+    const at = Date.parse(log._created_at);
+    if (log.project_id === project._id && at > newestAt) [newest, newestAt] = [log, at];
+  }
+  return newest
+    ? { status: STATUS_BY_PING[newest.status] ?? "unknown", last_checked: newest._created_at }
+    : { status: project.status, last_checked: project.last_checked };
 }
 
 /** One failed check can be a sleeping service or a network blip; from this many on it is worth saying. */

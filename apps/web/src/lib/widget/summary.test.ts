@@ -50,4 +50,12 @@ describe("buildWidgetSummary", () => {
     expect(summary.totals.up).toBe(2);
     expect(summary.projects.find((p) => p.id === "api")?.responseMs).toBe(120);
   });
+
+  it("does not show up when a newer ping failed but the status write was lost", async () => {
+    const summary = await summarize(
+      [backend("api", "up", ago(3))],
+      [{ project_id: "api", status: "error", _created_at: ago(1), response_time_ms: 90 }],
+    );
+    expect(summary.overall).toBe("down");
+  });
 });

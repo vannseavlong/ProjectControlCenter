@@ -1,5 +1,7 @@
 # Project Control Center — Documentation & Build Plan
 
+> Original design, kept for its reasoning. For what is built today see [ARCHITECTURE.md §6](./ARCHITECTURE.md).
+
 ## 1. Vision
 
 One portal that solves two problems at once:

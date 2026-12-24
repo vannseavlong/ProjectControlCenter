@@ -2,10 +2,10 @@ import { cn } from "./cn";
 import type { StatusDotTone } from "./StatusDot";
 
 const tickToneClasses: Record<StatusDotTone, string> = {
-  up: "bg-status-up",
-  down: "bg-status-down",
-  sleeping: "bg-status-sleeping",
-  unknown: "bg-status-unknown",
+  up: "fill-status-up",
+  down: "fill-status-down",
+  sleeping: "fill-status-sleeping",
+  unknown: "fill-status-unknown",
 };
 
 export interface UptimeHistoryPoint {

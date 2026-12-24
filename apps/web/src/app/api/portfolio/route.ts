@@ -8,6 +8,11 @@ export const maxDuration = 60;
 /** Rows written at the same time. See `PUT`. */
 const UPDATE_BATCH_SIZE = 10;
 
+/** The sheet keeps `priority` as text, see the schema. */
+function toRow<T extends { priority?: number | null }>(item: T) {
+  return typeof item.priority === "number" ? { ...item, priority: String(item.priority) } : item;
+}
+
 export async function GET() {
   return withApiErrorHandling(async () => {
     try {
@@ -42,22 +47,27 @@ export async function PUT(request: Request) {
     });
     if (!rows) return apiError(409, "The portfolio tab does not exist yet. Create it first.");
 
-    const plan = planSave(
-      parsed.items,
-      rows.flatMap((row) => (typeof row.slug === "string" ? [row.slug] : [])),
-    );
+    // A slug typed by hand can carry spaces. The first row wins, the same row the page shows.
+    const storedSlugs = new Map<string, string>();
+    for (const row of rows) {
+      const stored = typeof row.slug === "string" ? row.slug : "";
+      if (stored.trim() && !storedSlugs.has(stored.trim())) storedSlugs.set(stored.trim(), stored);
+    }
+    const plan = planSave(parsed.items, storedSlugs.keys());
     if (plan.errors.length > 0) return apiError(400, plan.errors.join("; "));
 
     const reviewed_at = new Date().toISOString();
     if (plan.creates.length > 0) {
-      await table.createMany(plan.creates.map((item) => ({ ...item, reviewed_at })));
+      await table.createMany(plan.creates.map((item) => ({ ...toRow(item), reviewed_at })));
     }
 
     const failed: string[] = [];
     for (let start = 0; start < plan.updates.length; start += UPDATE_BATCH_SIZE) {
       const batch = plan.updates.slice(start, start + UPDATE_BATCH_SIZE);
       const results = await Promise.allSettled(
-        batch.map(({ slug, ...fields }) => table.update({ where: { slug }, data: { ...fields, reviewed_at } })),
+        batch.map(({ slug, ...fields }) =>
+          table.update({ where: { slug: storedSlugs.get(slug) }, data: { ...toRow(fields), reviewed_at } }),
+        ),
       );
       results.forEach((result, index) => {
         if (result.status === "rejected" || result.value === 0) failed.push(batch[index]!.slug);

@@ -120,7 +120,7 @@ export function rowsToItems(rows: PortfolioRow[]): PortfolioItem[] {
     bySlug.set(slug, {
       slug,
       name: textOrNull(row.name) ?? slug,
-      priority: isPriority(row.priority) ? row.priority : null,
+      priority: isPriority(Number(row.priority)) ? Number(row.priority) : null,
       status: isKeyOf(STATUS_LABELS, row.status) ? row.status : null,
       health: isKeyOf(HEALTH_LABELS, row.health) ? row.health : "unknown",
       decision: isKeyOf(DECISION_LABELS, row.decision) ? row.decision : "undecided",

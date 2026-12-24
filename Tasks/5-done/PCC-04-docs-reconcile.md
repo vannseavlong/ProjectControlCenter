@@ -9,5 +9,5 @@ Correct the diagram, add the feature status matrix and the metric and source lis
 501 stubs, the empty agent-bridge and the 10-minute schedule.
 
 ## Done when
-- [ ] Every feature claim points to a file or a run
-- [ ] Unverified items say UNKNOWN
+- [x] Every feature claim points to a file or a run
+- [x] Unverified items say UNKNOWN

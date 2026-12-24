@@ -6,24 +6,23 @@ agent is working on what. Dark-first "Mission Control" UI, live data, no separat
 
 ## What it does
 
-- **Backend uptime** — pings every Render service on a schedule, auto-detects whether a project
+- **Backend uptime** — pings every backend service, auto-detects whether a project
   exposes a `/health` endpoint (falling back to a bare-URL ping), wakes sleeping free-tier
   services on demand, and keeps a response-time history per project.
-- **Frontend deploy status** — pulls live deploy state from the Vercel API per project, plus an
+- **Frontend deploy status** — live deploy state from the Vercel API when a project ID is set, otherwise a plain URL
+  check, plus an
   auto-scraped Open Graph thumbnail (no screenshot service, no API key) so each card shows what
   the site actually looks like.
 - **Agent roster** — a roster of Claude Code agents, one per local project, each with its own
   briefing/context, ready to be driven from a voice or text console.
 - **Full CRUD portal** — projects, agents, and app settings all live-edit against the same data
   store, gated behind email/password or Google OAuth login (single-user, allowlisted email).
-- **Self-triggering health checks** — a GitHub Actions cron hits the health-check endpoint every
-  10 minutes so free-tier backends don't fall asleep, without needing a paid cron tier anywhere.
+- **Portfolio overview** — priority, status, next milestone, blocker and decision due for each business, with a
+  list of what needs attention first.
+- **Health checks from outside** — a GitHub Actions workflow calls the health-check endpoint. Its schedule is
+  switched off at the moment, so it runs only when started by hand (ARCHITECTURE.md §5).
 
-**Current state:** the monitoring portal (uptime, deploy status, thumbnails, roster CRUD, auth,
-cron) is fully built and running against a live Google Sheet — not a demo/stub. The one piece
-still open is wiring the console to actually *drive* an agent (`agent-bridge`, a local daemon that
-will poll for commands and shell out to Claude Code) — the UI for it exists, the execution path
-doesn't yet.
+**Current state:** see the feature status table in [ARCHITECTURE.md §6](./ARCHITECTURE.md).
 
 ## Tech stack
 
@@ -34,7 +33,7 @@ doesn't yet.
 - **Data layer:** [`longcelot-sheet-db`](https://www.npmjs.com/package/longcelot-sheet-db) — a
   schema-first SDK (think a lightweight typed ORM) that reads and writes typed tables against a
   Google Sheet instead of a hosted database. Tables (`projects`, `agents`, `ping_logs`,
-  `command_queue`, `settings`) are defined once via `defineTable` schemas and CRUD'd through a
+  `command_queue`, `settings`, `portfolio`) are defined once via `defineTable` schemas and CRUD'd through a
   typed adapter (`table.create()/findMany()/update()/delete()`) — the rest of the app never talks
   to the Sheets API directly. It was a deliberate choice for a single-user internal tool: zero
   database hosting cost, the data is trivially inspectable/editable by hand in a spreadsheet when
@@ -42,8 +41,7 @@ doesn't yet.
   perspective.
 - **Auth:** email/password (scrypt-hashed) and Google OAuth, both gated to one allowlisted email,
   enforced in Next.js middleware before any page renders.
-- **Scheduling:** GitHub Actions cron (not Vercel Cron — the free tier there is daily-only, too
-  infrequent to keep a Render free instance warm).
+- **Scheduling:** GitHub Actions calls the health check. Manual runs only at the moment.
 - **Monorepo tooling:** pnpm workspaces + Turborepo, shared ESLint/TypeScript/Tailwind config
   packages, a `packages/types` leaf package with zero runtime dependencies.
 
@@ -55,7 +53,7 @@ apps/
                   packages/types. Owns all routes, API endpoints, and app-specific chrome.
   ios/            SwiftUI host app + WidgetKit home/lock-screen widget (XcodeGen project).
   android/        Kotlin host app + Jetpack Glance home-screen widget (Gradle).
-  agent-bridge/   Local daemon (in progress) that will poll for agent commands and drive
+  agent-bridge/   Local daemon that polls for agent commands and drives
                   Claude Code sessions on your machine — the one piece Vercel structurally can't
                   run, since it needs access to your local filesystem.
 packages/
@@ -80,6 +78,7 @@ pnpm dev         # starts apps/web
 pnpm build       # builds every buildable package/app
 pnpm lint        # lints every package/app
 pnpm type-check  # type-checks every package/app
+pnpm test        # unit and route tests (vitest, no network or real sheet)
 ```
 
 ## Environment

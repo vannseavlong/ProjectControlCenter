@@ -1,4 +1,4 @@
-import { pingLogsTable, projectsTable } from "@pcc/db";
+import { dropPendingReads, pingLogsTable, projectsTable } from "@pcc/db";
 import type { Project, ProjectStatus } from "@pcc/types";
 import { toPingRecord, type PingRecord } from "./ping-record";
 import { pingUrl } from "./reachability";
@@ -59,6 +59,16 @@ async function withTimeout<T>(work: Promise<T>, ms: number, label: string): Prom
   }
 }
 
+/** A sheet call that timed out must not leave its dead read behind for the calls after it. */
+async function sheetCall<T>(tab: "projects" | "ping_logs", work: Promise<T>, ms: number, label: string): Promise<T> {
+  try {
+    return await withTimeout(work, ms, label);
+  } catch (err) {
+    if (err instanceof TimeoutError) dropPendingReads(tab);
+    throw err;
+  }
+}
+
 const describeError = (err: unknown) => (err instanceof Error ? err.message.slice(0, 160) : "error");
 
 /** Oldest first, so projects skipped in one run are the first written in the next. */
@@ -72,10 +82,10 @@ const byOldest = (field: "last_checked" | "deploy_checked") => (a: Project, b: P
 export async function runHealthCheck(): Promise<HealthCheckOutcome> {
   const deadline = Date.now() + BUDGET_MS;
   const canWrite = () => deadline - Date.now() >= MIN_WRITE_MS;
-  const write = <T>(work: Promise<T>) =>
-    withTimeout(work, Math.min(WRITE_TIMEOUT_MS, deadline - Date.now()), "Sheet write");
+  const write = <T>(tab: "projects" | "ping_logs", work: Promise<T>) =>
+    sheetCall(tab, work, Math.min(WRITE_TIMEOUT_MS, deadline - Date.now()), "Sheet write");
 
-  const projects = await withTimeout(projectsTable().findMany(), READ_TIMEOUT_MS, "Reading projects");
+  const projects = await sheetCall("projects", projectsTable().findMany(), READ_TIMEOUT_MS, "Reading projects");
   const backends = projects.filter((p) => p.type === "backend").sort(byOldest("last_checked"));
   const frontends = projects.filter((p) => p.type === "frontend").sort(byOldest("deploy_checked"));
 
@@ -96,7 +106,7 @@ export async function runHealthCheck(): Promise<HealthCheckOutcome> {
   if (pings.length > 0) {
     try {
       // The ids were just read from the sheet; checking them again would cost extra reads.
-      await write(pingLogsTable().createMany(pings.map((p) => p.record.log), { skipFKValidation: true }));
+      await write("ping_logs", pingLogsTable().createMany(pings.map((p) => p.record.log), { skipFKValidation: true }));
     } catch (err) {
       report.errors.push(`ping logs: ${describeError(err)}`);
     }
@@ -108,7 +118,7 @@ export async function runHealthCheck(): Promise<HealthCheckOutcome> {
       continue;
     }
     try {
-      await write(updateProject(project, record.update));
+      await write("projects", updateProject(project, record.update));
       report.results.push({ project_id: project._id, status: record.update.status });
     } catch (err) {
       report.errors.push(`${project._id}: ${describeError(err)}`);
@@ -130,7 +140,7 @@ export async function runHealthCheck(): Promise<HealthCheckOutcome> {
       continue;
     }
     try {
-      await write(updateProject(project, { deploy_state: state, deploy_checked: item.checkedAt }));
+      await write("projects", updateProject(project, { deploy_state: state, deploy_checked: item.checkedAt }));
       report.deploys.recorded += 1;
       if (viaPing) report.deploys.viaReachability += 1;
     } catch (err) {

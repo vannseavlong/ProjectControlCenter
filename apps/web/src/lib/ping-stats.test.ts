@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildResponseTimeTrend,
   failureStreak,
+  lastKnown,
   PING_MAX_ROWS,
   pingPeriodLabel,
   pingsInWindow,
@@ -72,5 +73,23 @@ describe("failureStreak", () => {
   it("claims nothing from failures older than 12 hours", () => {
     expect(failureStreak([ping(48, "error"), ping(49, "error")], "a", NOW)).toBe(0);
     expect(failureStreak([ping(1, "error"), ping(13, "error")], "a", NOW)).toBe(1);
+  });
+});
+
+describe("lastKnown", () => {
+  const at = (minute: number) => new Date(Date.UTC(2027, 0, 1, 0, minute)).toISOString();
+  const project = { _id: "a", status: "up" as const, last_checked: at(0) };
+  const ping = (minute: number, status: PingLog["status"], project_id = "a"): PingLog => ({
+    _id: `${minute}`, _created_at: at(minute), _updated_at: at(minute), project_id, status,
+  });
+
+  it("lets a clearly newer ping override the stored status", () => {
+    expect(lastKnown(project, [ping(30, "error"), ping(10, "timeout")])).toEqual({ status: "down", last_checked: at(30) });
+  });
+  it("keeps the stored status for older pings, the same check and other projects", () => {
+    expect(lastKnown(project, [ping(0.5, "error"), ping(30, "error", "b")])).toEqual({ status: "up", last_checked: at(0) });
+  });
+  it("uses the ping when the project was never checked", () => {
+    expect(lastKnown({ _id: "a", status: "unknown", last_checked: undefined }, [ping(5, "success")]).status).toBe("up");
   });
 });

@@ -94,7 +94,7 @@ export default function AgentDetailPage() {
             <h2 className="mb-2 text-sm font-semibold text-foreground">Recent activity</h2>
             <EmptyState
               title="No activity feed yet"
-              description="Agent execution runs through agent-bridge, which hasn't landed — this will fill in once that's wired up."
+              description="Past commands and results are kept in the command_queue tab of the admin sheet. This page does not show them yet."
             />
           </Card>
         </>

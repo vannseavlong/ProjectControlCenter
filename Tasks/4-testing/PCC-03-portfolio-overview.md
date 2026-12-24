@@ -19,10 +19,10 @@ PCC lists services only. The owner cannot see priority, milestone, blocker or de
 Money, growth numbers, hours, history, any portfolio data in this public repository.
 
 ## Done when
-- [ ] Unit tests for validation, attention rules and date edges
-- [ ] Route tests for missing tab, partial update, bad input, unsafe link (`javascript:`)
-- [ ] All page states checked in a browser with a fake API: setup, empty, filled, error, 360px width
-- [ ] Lint, type-check, tests, build pass
+- [x] Unit tests for validation, attention rules and date edges
+- [x] Route tests for missing tab, partial update, bad input, unsafe link (`javascript:`)
+- [x] All page states checked in a browser with a fake API: setup, empty, filled, error, 360px width
+- [x] Lint, type-check, tests, build pass
 - [ ] Owner pressed "Create portfolio tab" in production
 
 ## Risk and rollback

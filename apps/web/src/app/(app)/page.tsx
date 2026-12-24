@@ -12,6 +12,7 @@ import { formatRelativeTime, formatResponseTime, projectLiveTone } from "@/lib/f
 import {
   buildResponseTimeTrend,
   failureStreak,
+  lastKnown,
   PING_WINDOW_DAYS,
   pingPeriodLabel,
   pingsInWindow,
@@ -80,7 +81,12 @@ export default function DashboardPage() {
   const { data: agents, isLoading: agentsLoading } = useAgents();
   const { data: pingLogs, isLoading: pingLogsLoading } = usePingLogs();
 
-  const backendProjects = projects?.filter((p) => p.type === "backend") ?? [];
+  // Windowed again here because an offline copy can be days older than the response it came from.
+  const windowedPings = pingsInWindow(pingLogs ?? [], now);
+
+  const backendProjects = (projects ?? [])
+    .filter((p) => p.type === "backend")
+    .map((p) => ({ ...p, ...lastKnown(p, windowedPings) }));
   // Stored by the last check, which may be days old, so it only counts while fresh.
   const backendTones = backendProjects.map((p) => currentStatus(p.status, p.last_checked, now));
   const backendUp = backendTones.filter((tone) => tone === "up").length;
@@ -107,8 +113,6 @@ export default function DashboardPage() {
 
   const projectById = new Map((projects ?? []).map((p) => [p._id, p]));
 
-  // Windowed again here because an offline copy can be days older than the response it came from.
-  const windowedPings = pingsInWindow(pingLogs ?? [], now);
   const stats = pingStats(windowedPings);
   const pingPeriod = pingPeriodLabel(pingLogs?.length ?? 0);
   const responseTimeTrend = buildResponseTimeTrend(windowedPings, now);

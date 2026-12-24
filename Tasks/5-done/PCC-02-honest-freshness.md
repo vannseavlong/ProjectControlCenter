@@ -20,10 +20,10 @@ Old statuses look current, and three dashboard numbers do not mean what their la
 Portfolio page, cron route, new charts, visual redesign.
 
 ## Done when
-- [ ] Unit tests cover fresh, stale, never checked, invalid date, null response time, streaks
-- [ ] A widget summary test shows a stale "up" is counted as unknown
-- [ ] Lint, type-check, tests, build pass
-- [ ] Dashboard checked in a browser at desktop and 360px width
+- [x] Unit tests cover fresh, stale, never checked, invalid date, null response time, streaks
+- [x] A widget summary test shows a stale "up" is counted as unknown
+- [x] Lint, type-check, tests, build pass
+- [x] Dashboard checked in a browser at desktop and 360px width
 
 ## Risk and rollback
 Revert the commit. Read-only change.

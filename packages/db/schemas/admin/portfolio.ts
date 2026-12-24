@@ -1,4 +1,4 @@
-import { defineTable, string, date, number } from "longcelot-sheet-db";
+import { defineTable, string, date } from "longcelot-sheet-db";
 
 export default defineTable({
   name: "portfolio",
@@ -7,7 +7,8 @@ export default defineTable({
   columns: {
     slug: string().required().unique(),
     name: string().required(),
-    priority: number().min(1).max(7),
+    // string(): with number(), lsdb writes "NaN" over a cell someone typed "P1" into on the next save.
+    priority: string(),
     status: string().enum(["BACKLOG", "READY", "IN_PROGRESS", "BLOCKED", "IN_REVIEW", "DONE", "PAUSED", "CANCELLED"]),
     health: string().enum(["green", "amber", "red", "unknown"]).default("unknown"),
     decision: string().enum(["continue", "improve", "pause", "stop", "undecided"]).default("undecided"),

@@ -30,7 +30,7 @@ import { usePageSize } from "@/hooks/usePageSize";
 import { usePingLogs } from "@/hooks/usePingLogs";
 import { currentStatus, statusLabel } from "@/lib/freshness";
 import { formatRelativeTime, pingStatusToTone } from "@/lib/format";
-import { failureStreak, measuredResponseMs, pingPeriodLabel, pingsInWindow, REPEATED_FAILURES } from "@/lib/ping-stats";
+import { failureStreak, lastKnown, measuredResponseMs, pingPeriodLabel, pingsInWindow, REPEATED_FAILURES } from "@/lib/ping-stats";
 import { AddProjectDialog } from "@/components/AddProjectDialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PageSizeSelect } from "@/components/PageSizeSelect";
@@ -147,14 +147,16 @@ function WakeAllButton({ wakeableCount }: { wakeableCount: number }) {
 
 export default function BackendServicesPage() {
   const now = useNow();
-  const { data: projects, isLoading } = useProjects();
+  const { data: projects, isLoading, error, refetch } = useProjects();
   const { data: pingLogs } = usePingLogs();
   const windowedPings = pingLogs ? pingsInWindow(pingLogs, now) : undefined;
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = usePageSize("pcc:backend-page-size");
 
-  const services = (projects ?? []).filter((p) => p.type === "backend");
+  const services = (projects ?? [])
+    .filter((p) => p.type === "backend")
+    .map((p) => ({ ...p, ...lastKnown(p, windowedPings ?? []) }));
   const wakeableCount = services.filter((p) => p.platform === "render" && Boolean(p.url)).length;
 
   const query = search.trim().toLowerCase();
@@ -220,6 +222,13 @@ export default function BackendServicesPage() {
               <Skeleton key={i} className="h-10 w-full" />
             ))}
           </div>
+        ) : !projects ? (
+          <EmptyState
+            icon={TriangleAlert}
+            title="Backend services could not be loaded"
+            description={error?.message ?? "No answer from the server."}
+            action={<Button onClick={() => void refetch()}>Try again</Button>}
+          />
         ) : services.length === 0 ? (
           <EmptyState
             icon={Server}

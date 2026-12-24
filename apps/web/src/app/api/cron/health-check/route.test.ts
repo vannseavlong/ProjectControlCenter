@@ -1,9 +1,10 @@
 import type { Project } from "@pcc/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const db = vi.hoisted(() => ({ findMany: vi.fn(), update: vi.fn(), createMany: vi.fn() }));
+const db = vi.hoisted(() => ({ findMany: vi.fn(), update: vi.fn(), createMany: vi.fn(), dropPendingReads: vi.fn() }));
 vi.mock("@pcc/db", () => ({
   ValidationError: class extends Error {},
+  dropPendingReads: db.dropPendingReads,
   projectsTable: () => ({ findMany: db.findMany, update: db.update }),
   pingLogsTable: () => ({ createMany: db.createMany }),
 }));
@@ -167,6 +168,7 @@ describe("GET /api/cron/health-check", () => {
     expect(res.status).toBe(200);
     expect(body.checked).toBe(2);
     expect(body.errors).toEqual(["ping logs: Sheet write timed out after 8000 ms"]);
+    expect(db.dropPendingReads).toHaveBeenCalledWith("ping_logs");
   });
 
   it("returns an error in time when every backend write hangs", async () => {
@@ -196,6 +198,7 @@ describe("GET /api/cron/health-check", () => {
     const { res, elapsed } = await run();
     expect(res.status).toBe(500);
     expect(elapsed).toBe(10_000);
+    expect(db.dropPendingReads).toHaveBeenCalledWith("projects");
   });
 
   it("does not let one bad URL or a hanging Vercel API stop the rest", async () => {

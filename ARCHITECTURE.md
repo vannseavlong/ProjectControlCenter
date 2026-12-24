@@ -4,52 +4,37 @@ This doc explains how the pieces actually connect right now, checked directly ag
 source — not what the original plan proposed. See [project-control-center-plan.md](./project-control-center-plan.md)
 for the original design rationale and phased build order.
 
-> **Note on `CLAUDE.md`:** it currently describes this repo as a "structure-only scaffold" where
-> every API route 501s. That line is stale — `Tasks/agent-chat.md` shows the frontend and backend
-> work has since landed real functionality. §6 below is the up-to-date built-vs-stubbed status.
+> Checked against the code and the GitHub Actions history on 2026-12-24. "Unknown" means it could not be checked from the repository.
 
 ## 1. How the pieces connect
 
 ```mermaid
 flowchart TB
-    subgraph browser["Your Browser"]
-        UI["Next.js UI<br/>Dashboard · Backend · Frontend · Agents · Voice · Settings"]
+    subgraph devices["Your devices"]
+        UI["Next.js UI: Dashboard, Portfolio, Backend, Frontend, Agents, Voice, Settings"]
+        Widget["iOS and Android widgets"]
+    end
+    subgraph vercel["Vercel: apps/web"]
+        API["API routes"]
+    end
+    Cron["GitHub Actions: health-check-cron.yml<br/>manual run only since 2026-12-23"]
+    DB[("Admin Google Sheet<br/>projects, ping_logs, agents,<br/>command_queue, settings, portfolio")]
+    Services["Your backends and frontends"]
+    VercelAPI["Vercel API"]
+    subgraph local["Your computer"]
+        Bridge["agent-bridge daemon"] --> CLI["Claude Code CLI"]
     end
 
-    subgraph vercel["Vercel — hosts apps/web"]
-        API["Next.js API Routes<br/>/api/projects, /api/agents, /api/cron/*"]
-    end
-
-    subgraph gha["GitHub Actions (free scheduler)"]
-        Cron["health-check-cron.yml<br/>runs every 10 minutes"]
-    end
-
-    subgraph sheet["Google Sheets — the database"]
-        DB[("Admin Sheet<br/>projects · agents · ping_logs · command_queue")]
-    end
-
-    subgraph ext["External APIs"]
-        Render["Render API"]
-        VercelAPI["Vercel API"]
-    end
-
-    subgraph local["Your Local Machine — NOT YET BUILT"]
-        Bridge["agent-bridge daemon<br/>(currently a 1-line TODO stub)"]
-        CLI["Claude Code CLI"]
-        Bridge -->|"shells out inside local_project_path"| CLI
-    end
-
-    UI <-->|"fetch, polled every 30-60s"| API
-    API <-->|"CRUD via longcelot-sheet-db"| DB
-    API -->|"GET /health, POST /wake"| Render
-    API -->|"deploy status"| VercelAPI
-    Cron -->|"GET /api/cron/health-check<br/>Bearer CRON_SECRET"| API
-    Bridge -.->|"poll command_queue (planned)"| DB
-    Bridge -.->|"write result back (planned)"| DB
+    UI <-->|"session cookie, polled every 45 s"| API
+    Widget -->|"widget token"| API
+    Cron -->|"CRON_SECRET"| API
+    API <-->|"longcelot-sheet-db"| DB
+    API -->|"health, wake, reachability"| Services
+    API -->|"deploy state, only with a Vercel project ID"| VercelAPI
+    Bridge <-->|"claims commands, writes results"| DB
 ```
 
-Solid arrows are live and working today. Dashed arrows into `agent-bridge` are the planned
-design — that daemon doesn't do anything yet.
+Every arrow exists in code. Whether `agent-bridge` is running on any computer today is unknown.
 
 ## 2. Hosting: is Vercel enough, or do I need a separate backend?
 
@@ -62,11 +47,7 @@ design — that daemon doesn't do anything yet.
 - **Database** — not Postgres/Mongo, it's a Google Sheet accessed through `longcelot-sheet-db`. No
   database server to host either.
 - **Cron** — the one place a "separate backend" shows up, but it's not a backend, it's GitHub
-  Actions. Vercel Cron's Hobby tier only allows daily schedules, which is too infrequent to keep
-  a Render free-tier service from sleeping (~15 min idle timeout). So the repo uses
-  `.github/workflows/health-check-cron.yml` (runs every 10 min, free on GitHub) to hit
-  `/api/cron/health-check` instead. If you ever move to Vercel Pro, you could swap this for
-  native Vercel Cron.
+  Actions. Vercel Cron's free tier only runs daily. The schedule is switched off at the moment, see §5.
 - **The one genuine exception: `agent-bridge`.** Vercel's serverless functions have no access to
   *your* laptop's filesystem, and can't run a long-lived process. Anything that needs to act on
   local project files (Claude Code executing inside a project directory) structurally cannot run
@@ -82,26 +63,18 @@ By design (plan §4.4, Option A) it's a **small daemon that runs on your own mac
 Vercel — this is the intentional bridge between the hosted portal and your local filesystem,
 since Vercel can't reach either.
 
-**Today, it does nothing.** The entire implementation is:
-
-```ts
-// apps/agent-bridge/src/index.ts
-// TODO: poll command_queue via packages/db
-```
-
-None of `Tasks/agent-bridge.md`'s checklist is checked off. Here's the intended flow once it's
-built:
+The daemon is built, see [apps/agent-bridge/README.md](./apps/agent-bridge/README.md). It runs Claude Code
+without permission prompts, so only mark an agent active for a folder you trust it with. The flow:
 
 ```mermaid
 sequenceDiagram
     participant You as You (Voice/Text console)
     participant Web as apps/web API
     participant Q as command_queue (Sheet)
-    participant Bridge as agent-bridge (local — TODO)
+    participant Bridge as agent-bridge (local)
     participant CLI as Claude Code CLI
 
     You->>Web: POST /api/agents/:id/message
-    Note over Web: currently a 501 stub — not wired yet
     Web->>Q: insert row (status: pending)
     Bridge->>Q: poll for status = pending
     Bridge->>Q: claim row (status: in_progress)
@@ -111,18 +84,12 @@ sequenceDiagram
     Web->>Q: read result, show it in the UI
 ```
 
-Practically, once built, running it day-to-day means:
+Running it day to day means:
 
 - It needs the **same Google Sheets credentials** as `packages/db` (it depends only on `@pcc/db`
   + `@pcc/types`, never on `apps/web`) — no separate credential set.
 - It must be **kept running continuously** for agent execution to work at all — if it's not
-  running, commands just sit as `pending` forever. `Tasks/agent-bridge.md` §4 explicitly flags
-  this as an open packaging decision: manual `pnpm --filter @pcc/agent-bridge dev`, a
-  `launchd`/systemd service, or `pm2`. Nothing has been picked yet.
-- The task list also flags the underlying design itself as unconfirmed — plan §10's "Option A vs
-  Option B" (run a local daemon vs. deep-link out to Claude Code/Cowork's own remote-access
-  feature instead of reimplementing execution) is still an open decision, not just an
-  implementation detail.
+  running, commands stay `pending`. The README describes the `launchd` setup that was chosen.
 
 ## 4. Environment variable setup, step by step
 
@@ -172,56 +139,63 @@ db package's" variables.
    - `PORTAL_URL` — your deployed Vercel URL (e.g. `https://your-app.vercel.app`)
 
    No code changes needed — `.github/workflows/health-check-cron.yml` already reads both secrets.
-10. **Agent-bridge** — not a new credential set once it's built (reuses `packages/db`'s Sheets
-    creds per its task list), but there's nothing meaningful to run yet — see §3.
+10. **Agent-bridge** needs its own `.env` with the same Sheets credentials, see its README.
 
-## 5. The auto-triggering process (health-check cron)
+## 5. The health check
 
-This is the one piece of "automation" that's actually live today:
+`GET /api/cron/health-check` (`apps/web/src/lib/health-check.ts`), called with `Authorization: Bearer CRON_SECRET`.
 
-```mermaid
-sequenceDiagram
-    participant GHA as GitHub Actions
-    participant API as GET /api/cron/health-check
-    participant Sheet as Google Sheet
-
-    Note over GHA: cron: */10 * * * * (every 10 min)<br/>+ manual "Run workflow" button
-    GHA->>API: Authorization: Bearer CRON_SECRET
-    API->>API: reject with 401 if header doesn't match
-    API->>Sheet: findMany(projects where type = backend)
-    loop each backend project, sequentially
-        API->>API: GET project.url (health ping)
-        API->>Sheet: create ping_logs row (status, response_time_ms)
-        API->>Sheet: update project (status, last_checked)
-    end
-    API-->>GHA: 200 { checked, results }
-```
-
-Two details worth knowing, both deliberate per the code comments in
-`apps/web/src/app/api/cron/health-check/route.ts`:
-
-- **Why GitHub Actions, not Vercel Cron:** Vercel Cron's Hobby tier is daily-only; a Render
-  free-tier service sleeps after ~15 min idle, so a daily ping is useless for keeping it warm.
-  GitHub Actions' every-10-minutes schedule is free and does the job. The route itself is
-  scheduler-agnostic (just checks a bearer token), so it'd work unchanged if you moved to Vercel
-  Pro and swapped schedulers later.
-- **Why sequential, not parallel:** projects are pinged one at a time in a loop, not with
-  `Promise.all`, specifically to avoid bursting past Google Sheets' 60-reads/min quota as the
-  project count grows (plan §11).
-
-## 6. What's actually built vs. stubbed right now
-
-| Area | State |
+| Step | Limit |
 |---|---|
-| Frontend (`apps/web` UI) | All 6 pages built, wired to real data, auth gate working |
-| `/api/projects`, `/api/agents` CRUD | Implemented |
-| `/api/projects/:id/health`, `/wake`, `/deploy-status` | Implemented |
-| `/api/cron/health-check` | Implemented, live via GitHub Actions |
-| `/api/agents/:id/message` | **501 stub** — blocked on agent-bridge |
-| `apps/agent-bridge` | **Not started** — single TODO comment, no polling/execution logic |
-| `/api/settings` | **Not built** — no route file exists yet; a `settings` key/value schema is proposed in `Tasks/agent-chat.md` but not added to `packages/db` (open request, unresolved) |
-| Voice console | UI renders (mic capture, transcript, canned commands); actual send is a visible "not wired yet" state |
+| Read the project list | 10 s |
+| Ping all backends and frontends at the same time | 20 s per project |
+| Write ping logs in one call, then backend statuses, then frontend states, one at a time (sheet quota) | 8 s per write |
+| Everything | 50 s. Vercel stops the function at 60 s |
 
-The practical takeaway: you can run and deploy the monitoring half of this today. The "agent
-staff" half needs `agent-bridge` built (and the Option A vs. B decision in plan §10 settled)
-before it does anything beyond storing roster records.
+- What was not written is listed in `skipped` or `errors`. If no backend could be recorded, the run returns 500.
+- In production the route refuses to run without `CRON_SECRET`.
+- **History:** 89 of the 100 runs before 2026-12-24 failed. All nine failures read in detail were the 60 s limit,
+  because projects were pinged one after another. GitHub also started the job every 3 to 8 hours instead of every
+  10 minutes, so it never kept a Render service awake. The schedule was switched off on 2026-12-23.
+
+**What a status means.** `up`: answered. `sleeping`: timed out, usual for a free Render service, but it can also be
+broken. `down`: answered with an error or refused. `unknown`: never checked, or the last check is older than
+12 hours (`STALE_AFTER_HOURS` in `lib/freshness.ts`). When a ping is newer than the stored status, the ping wins.
+
+## 6. Feature status, 2026-12-24
+
+| Feature | Status | Evidence |
+|---|---|---|
+| Sign-in: password or Google, one allowed email | Built | `apps/web/src/proxy.ts`, `api/auth/**` |
+| Project, agent and settings records | Built | `api/projects`, `api/agents`, `api/settings` |
+| Backend health check, wake one, wake all | Built. Scheduled runs mostly failed before this change | §5 |
+| Frontend status | Works by plain URL check. In the successful runs read, all 19 frontends used it and none reported a Vercel deploy state | Run logs of 2026-12-20 to 2026-12-22 |
+| Stale statuses shown as unknown | Built 2026-12-24 | `lib/freshness.ts`, `lib/ping-stats.ts` |
+| Portfolio overview | Built 2026-12-24. Needs its sheet tab created once from the page | `app/(app)/portfolio` |
+| SEO score, thumbnails, drag to reorder | Built | `lib/seo-analyzer.ts`, `lib/og-image.ts`, `api/projects/reorder` |
+| Installable app with offline copy | Built | `public/sw.js`, `lib/offline.ts` |
+| Widget API, iOS and Android widgets | API built and tested. Use on real phones: unknown | `api/widget/**`, `apps/ios`, `apps/android` |
+| Agent messages from the portal | Built: message route, queue, result polling, daemon. In use: unknown | `api/agents/[id]/message`, `apps/agent-bridge` |
+| Several computers, remote terminal | Not built, design only | `Tasks/agent-bridge.md` §6 and §7 |
+| Render and Vercel tokens typed in Settings | Saved but never read. The code uses environment variables | `lib/env.ts` |
+| Alerts | Not built | |
+| Money, growth numbers, founder hours | Not built | §7 |
+
+## 7. Metrics: source, use and gaps
+
+| Metric | Source | Decision it supports |
+|---|---|---|
+| Backend status and failure streak | `projects`, `ping_logs` | Fix or wake a service |
+| Success rate, average response, 14 days, timeouts left out of the average | `ping_logs` | Move or upgrade hosting |
+| Frontend live | Live check from the dashboard | Fix a site |
+| Portfolio status, milestone, blocker, decision due | `portfolio` tab, entered by the owner, with a review date | Continue, improve, pause or stop |
+
+| Not available yet | How to collect it |
+|---|---|
+| Failed deploys | Fill in each frontend's Vercel project ID and confirm `VERCEL_API_TOKEN` |
+| Cash collected, costs, contribution | Read each project's own ledger once it exists; keep estimated, invoiced and collected apart |
+| YouTube and Growth Ops numbers | Read them from Growth Ops, do not copy them by hand |
+| Founder hours | One weekly number per project, entered at the review |
+| Bridge online | The daemon already writes `agent_bridge_last_seen` in `settings`; no page shows it |
+
+Missing values are shown as missing, never as zero. The follow-up tasks are in `Tasks/1-backlog/PCC-later.md`.

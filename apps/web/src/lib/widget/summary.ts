@@ -1,3 +1,4 @@
+import { lastKnown } from "@/lib/ping-stats";
 import { pingLogsTable, projectsTable } from "@pcc/db";
 import type {
   Project,
@@ -83,7 +84,7 @@ export async function buildWidgetSummary(appUrl: string, limit: number): Promise
   }
 
   const now = Date.now();
-  const all = projects.map((p) => toWidgetProject(p, latestMs.get(p._id) ?? null, now));
+  const all = projects.map((p) => toWidgetProject(p.type === "backend" ? { ...p, ...lastKnown(p, pings) } : p, latestMs.get(p._id) ?? null, now));
   const totals: WidgetTotals = { projects: all.length, up: 0, down: 0, sleeping: 0, unknown: 0 };
   for (const p of all) totals[bucketOf(p)] += 1;
 

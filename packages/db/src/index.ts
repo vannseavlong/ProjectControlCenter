@@ -1,4 +1,4 @@
-export { getAdapter, getAdminContext } from "./adapter";
+export { dropPendingReads, getAdapter, getAdminContext } from "./adapter";
 export { projectsTable, agentsTable, pingLogsTable, commandQueueTable, settingsTable, portfolioTable } from "./tables";
 export { createPortfolioTab, isPortfolioTabMissing } from "./portfolio";
 export type { TypedTable } from "./tables";

@@ -71,7 +71,7 @@ describe("PUT /api/portfolio", () => {
     expect(await response.json()).toMatchObject({ ready: true, created: 0, updated: 1 });
     expect(table.update).toHaveBeenCalledExactlyOnceWith({
       where: { slug: "kite-shop" },
-      data: { blocker: null, priority: 1, reviewed_at: expect.stringMatching(/^20[2-9]\d-.*Z$/) },
+      data: { blocker: null, priority: "1", reviewed_at: expect.stringMatching(/^20[2-9]\d-.*Z$/) },
     });
     expect(table.createMany).not.toHaveBeenCalled();
   });

@@ -19,9 +19,9 @@
 Turning the schedule on, changing up / sleeping / down rules, alerts, `/wake`.
 
 ## Done when
-- [ ] A test with 7 backends that all hang and 19 frontends finishes inside the budget (fake timers)
-- [ ] Tests: missing secret in production, wrong secret, one failed write, budget spent
-- [ ] Lint, type-check, tests, build pass
+- [x] A test with 7 backends that all hang and 19 frontends finishes inside the budget (fake timers)
+- [x] Tests: missing secret in production, wrong secret, one failed write, budget spent
+- [x] Lint, type-check, tests, build pass
 - [ ] One manual run in production returns 200
 
 ## Risk and rollback

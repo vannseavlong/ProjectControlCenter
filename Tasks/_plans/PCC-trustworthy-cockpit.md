@@ -46,5 +46,10 @@ or missing value must look stale or missing, never healthy.
 ## Open questions
 - Turn a schedule back on? Recommended: yes, after one manual run succeeds in production.
 
+## Review
+A separate agent reviewed the merged diff and found four defects. All are fixed and tested: a dead sheet read that
+blocked later reads, a stored "up" that hid newer failures, slugs with a stray space, and a hand-typed priority
+overwritten with "NaN".
+
 ## Out of scope
 Money and growth numbers, alerts, real user telemetry, agent changes, any UI rebuild. See `1-backlog/`.

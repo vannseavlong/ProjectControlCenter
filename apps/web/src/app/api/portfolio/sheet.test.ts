@@ -131,4 +131,21 @@ describe("portfolio on the real sheet library", () => {
     expect(calls.filter((call) => call === "write portfolio")).toHaveLength(50);
     expect(calls.filter((call) => call === "read portfolio").length).toBeLessThanOrEqual(7);
   });
+
+  it("updates the row the page shows when its slug has a stray space", async () => {
+    await put({ slug: "tea-cart", name: "Tea Cart" });
+    const rows = tabs.get("portfolio")!;
+    rows[1]![rows[0]!.indexOf("slug")] = "tea-cart ";
+    const saved = await put({ slug: "tea-cart", blocker: "No tea" });
+    expect(saved.body).toMatchObject({ created: 0, updated: 1, items: [{ slug: "tea-cart", blocker: "No tea" }] });
+    expect(tabs.get("portfolio")).toHaveLength(2);
+  });
+
+  it("keeps a hand-typed priority it can't read", async () => {
+    await put({ slug: "tea-cart", name: "Tea Cart" });
+    const rows = tabs.get("portfolio")!;
+    rows[1]![rows[0]!.indexOf("priority")] = "P1";
+    expect((await put({ slug: "tea-cart", blocker: "No tea" })).body.items[0].priority).toBeNull();
+    expect(cell(1, "priority")).toBe("P1");
+  });
 });
