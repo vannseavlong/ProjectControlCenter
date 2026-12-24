@@ -14,3 +14,13 @@ export type {
   WidgetTotals,
   WidgetSummary,
 } from "./widget";
+
+export type {
+  PortfolioStatus,
+  PortfolioHealth,
+  PortfolioDecision,
+  PortfolioItem,
+  PortfolioItemInput,
+  PortfolioRow,
+  PortfolioResponse,
+} from "./portfolio";

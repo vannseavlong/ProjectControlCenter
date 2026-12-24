@@ -10,16 +10,13 @@ console to talk to them. Full architecture, data model, and phased build order l
 [project-control-center-plan.md](./project-control-center-plan.md) — read it before making
 product decisions.
 
-**Current state: phases 1–3 of plan.md §9 are built and wired to a live Google Sheet** —
-Projects/Agents/Settings CRUD, Render health pinging + wake-up polling (with a `/health`-then-
-bare-`url` fallback and auto-detected `has_health_endpoint` tracking), Vercel deploy status,
-Open-Graph-scraped site thumbnails, the GitHub Actions health-check cron, the full Mission
-Control design system, and email/password + Google OAuth auth are all real and working — not
-stubs. The one deliberate exception: `POST /api/agents/:id/message` still 501s, since it depends
-on the agent-bridge daemon (Phase 4, `apps/agent-bridge`), which remains an unimplemented
-skeleton — don't assume voice/chat execution works. `Tasks/app-backend.md` and
-`Tasks/app-frontend.md` are the authoritative up-to-date checklists of what's actually built;
-`Tasks/agent-chat.md`'s Log has the detailed history and reasoning behind each decision.
+**Current state:** `ARCHITECTURE.md` §6 is the feature status table and §7 lists every metric with its source.
+Update both when behaviour changes. New work follows `Tasks/README.md` (one file per task). The older
+`Tasks/app-*.md` checklists and `Tasks/agent-chat.md` are history.
+
+**Rule for every number and status shown:** stale or missing data must look stale or missing. Use
+`lib/freshness.ts` and `lib/ping-stats.ts`; never show a missing value as 0. This repository is public, so real
+portfolio or money data belongs in the sheet, never in code, tests or docs.
 
 ### Multiple agents work this repo concurrently
 
@@ -33,7 +30,7 @@ if your task depends on something another agent's session controls, instead of g
 
 ```bash
 pnpm install                     # from repo root — installs the whole workspace
-pnpm dev                         # turbo run dev — starts apps/web (agent-bridge has no dev server output yet, runs via tsx watch)
+pnpm dev                         # turbo run dev — starts apps/web, and agent-bridge via tsx watch
 pnpm build                       # turbo run build — only apps/web has a real build step (next build)
 pnpm lint                        # turbo run lint — eslint across every package/app
 pnpm type-check                  # turbo run type-check — tsc --noEmit across every package/app
@@ -53,7 +50,7 @@ pnpm --filter @pcc/db db:sync        # lsdb sync — creates/updates tabs in the
 pnpm --filter @pcc/db db:erdiagram   # lsdb erdiagram — regenerates the schema ER diagram
 ```
 
-No test suite exists yet — don't go looking for one.
+`pnpm test` runs vitest in `apps/web` (`src/**/*.test.ts`), with no network and no real sheet.
 
 ## Architecture
 
@@ -63,8 +60,8 @@ pnpm workspaces + Turborepo monorepo, TypeScript everywhere, Node 20+.
 apps/
   web/            Next.js 16 (App Router), Tailwind v3. Deployed to Vercel. The only app that
                   composes packages/db + packages/ui + packages/types together.
-  agent-bridge/   Local daemon skeleton (Phase 4, not implemented). Will poll command_queue
-                  and drive Claude Code sessions on the user's machine — see agent-bridge.md.
+  agent-bridge/   Local daemon. Polls command_queue
+                  and drives Claude Code sessions on the user's machine — see agent-bridge.md.
 packages/
   types/          Shared TS interfaces: Project, Agent, PingLog, Command, SettingRow + their enum
                   unions. Zero runtime dependencies — this is the leaf of the dependency graph.
@@ -124,8 +121,8 @@ packages on whichever config actually matches what they ship.
 ### Data layer (longcelot-sheet-db)
 
 Single-user tool — one `admin` actor pointed at one Google Sheet (`ADMIN_SHEET_ID`), no
-multi-tenant actor setup. Five tables defined in `packages/db/schemas/admin/`: `projects`,
-`agents`, `ping_logs`, `command_queue`, `settings` (key/value, `secret` boolean — Render/Vercel
+multi-tenant actor setup. Six tables defined in `packages/db/schemas/admin/`: `projects`,
+`agents`, `ping_logs`, `command_queue`, `portfolio` (created from the `/portfolio` page), `settings` (key/value, `secret` boolean — Render/Vercel
 tokens etc., read/write via `/api/settings`; secrets are never echoed back once saved, see
 `apps/web/src/app/api/settings/route.ts`). `packages/db/lsdb.config.ts` and the two
 `.env.example` files (`packages/db/.env.example` for Google OAuth creds, `apps/web/.env.example`
@@ -153,7 +150,7 @@ the full var list (`GOOGLE_OAUTH_CLIENT_ID/SECRET`, `AUTH_ALLOWED_EMAIL`, `AUTH_
 ### Cron & thumbnails — resolved open decisions from plan.md §10
 
 - **Cron:** the 10-minute schedule is currently disabled (manual `workflow_dispatch` only) because
-  its runs never succeeded. Original decision: GitHub Actions (`.github/workflows/health-check-cron.yml`, `CRON_SECRET`
+  most runs hit the 60 s function limit (fixed 2026-12-24, ARCHITECTURE.md §5). Original decision: GitHub Actions (`.github/workflows/health-check-cron.yml`, `CRON_SECRET`
   bearer auth against `GET /api/cron/health-check`) rather than Vercel Cron — Vercel's Hobby tier
   only allows daily schedules, too infrequent to keep a Render free-tier service warm.
 - **Site thumbnails:** neither self-hosted Puppeteer nor a paid screenshot API — each frontend

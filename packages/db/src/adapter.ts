@@ -4,6 +4,7 @@ import agentsSchema from "../schemas/admin/agents";
 import pingLogsSchema from "../schemas/admin/ping_logs";
 import commandQueueSchema from "../schemas/admin/command_queue";
 import settingsSchema from "../schemas/admin/settings";
+import portfolioSchema from "../schemas/admin/portfolio";
 
 let adapter: SheetAdapter | undefined;
 
@@ -30,7 +31,14 @@ function buildAdapter(): SheetAdapter {
     tokens: { refresh_token: requireEnv("ADMIN_OAUTH_REFRESH_TOKEN") },
   });
 
-  instance.registerSchemas([projectsSchema, agentsSchema, pingLogsSchema, commandQueueSchema, settingsSchema]);
+  instance.registerSchemas([
+    projectsSchema,
+    agentsSchema,
+    pingLogsSchema,
+    commandQueueSchema,
+    settingsSchema,
+    portfolioSchema,
+  ]);
 
   return instance;
 }
@@ -41,6 +49,14 @@ export function getAdapter(): SheetAdapter {
     adapter = buildAdapter();
   }
   return adapter;
+}
+
+/**
+ * Forgets cached and in-flight reads of one tab. lsdb lets overlapping reads share one request, so
+ * after a request that never answers, every later read of that tab would wait on it too.
+ */
+export function dropPendingReads(tableName: string): void {
+  getAdapter().getClient().invalidateCache(requireEnv("ADMIN_SHEET_ID"), tableName);
 }
 
 /** Sheet-DB context bound to the single `admin` actor this portal uses. */

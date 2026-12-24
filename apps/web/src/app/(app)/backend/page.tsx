@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { GitFork, MoreVertical, Pencil, Search, Server, TriangleAlert, Trash2, Zap } from "lucide-react";
 import {
   Badge,
@@ -28,10 +28,26 @@ import type { PingLog, Project } from "@pcc/types";
 import { useDeleteProject, useProjects, useWakeAllProjects, useWakeProject } from "@/hooks/useProjects";
 import { usePageSize } from "@/hooks/usePageSize";
 import { usePingLogs } from "@/hooks/usePingLogs";
+import { currentStatus, statusLabel } from "@/lib/freshness";
 import { formatRelativeTime, pingStatusToTone } from "@/lib/format";
+import { failureStreak, lastKnown, measuredResponseMs, pingPeriodLabel, pingsInWindow, REPEATED_FAILURES } from "@/lib/ping-stats";
 import { AddProjectDialog } from "@/components/AddProjectDialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PageSizeSelect } from "@/components/PageSizeSelect";
+
+/** The response covers two weeks; these keep a row of ticks and a 64px sparkline readable. */
+const HISTORY_POINTS = 50;
+const SPARKLINE_POINTS = 20;
+
+/** Re-renders on a timer so a status ages into "unknown" on an open page even when no new data arrives. */
+function useNow(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}
 
 /** Ping logs for one project, chronological (oldest first) — feeds both the row sparkline and the history section below. */
 function projectPingLogsAscending(pingLogs: PingLog[] | undefined, projectId: string): PingLog[] {
@@ -130,13 +146,17 @@ function WakeAllButton({ wakeableCount }: { wakeableCount: number }) {
 }
 
 export default function BackendServicesPage() {
-  const { data: projects, isLoading } = useProjects();
+  const now = useNow();
+  const { data: projects, isLoading, error, refetch } = useProjects();
   const { data: pingLogs } = usePingLogs();
+  const windowedPings = pingLogs ? pingsInWindow(pingLogs, now) : undefined;
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = usePageSize("pcc:backend-page-size");
 
-  const services = (projects ?? []).filter((p) => p.type === "backend");
+  const services = (projects ?? [])
+    .filter((p) => p.type === "backend")
+    .map((p) => ({ ...p, ...lastKnown(p, windowedPings ?? []) }));
   const wakeableCount = services.filter((p) => p.platform === "render" && Boolean(p.url)).length;
 
   const query = search.trim().toLowerCase();
@@ -202,6 +222,13 @@ export default function BackendServicesPage() {
               <Skeleton key={i} className="h-10 w-full" />
             ))}
           </div>
+        ) : !projects ? (
+          <EmptyState
+            icon={TriangleAlert}
+            title="Backend services could not be loaded"
+            description={error?.message ?? "No answer from the server."}
+            action={<Button onClick={() => void refetch()}>Try again</Button>}
+          />
         ) : services.length === 0 ? (
           <EmptyState
             icon={Server}
@@ -228,9 +255,12 @@ export default function BackendServicesPage() {
               </TableHeader>
               <TableBody>
                 {pagedServices.map((project) => {
-                  const responseTimes = projectPingLogsAscending(pingLogs, project._id)
-                    .filter((log) => log.response_time_ms !== undefined)
-                    .map((log) => log.response_time_ms as number);
+                  const responseTimes = projectPingLogsAscending(windowedPings, project._id)
+                    .map(measuredResponseMs)
+                    .filter((ms) => ms !== undefined)
+                    .slice(-SPARKLINE_POINTS);
+                  const status = currentStatus(project.status, project.last_checked, now);
+                  const streak = failureStreak(windowedPings ?? [], project._id, now);
 
                   return (
                     <TableRow key={project._id}>
@@ -262,13 +292,16 @@ export default function BackendServicesPage() {
                         </div>
                       </TableCell>
                       <TableCell>
-                        <StatusDot tone={project.status} label={project.status} />
+                        <StatusDot tone={status} label={statusLabel(project.status, project.last_checked, now)} />
+                        {status !== "up" && streak >= REPEATED_FAILURES ? (
+                          <p className="text-xs text-status-down">{streak} failed checks in a row</p>
+                        ) : null}
                       </TableCell>
                       <TableCell>
                         <HealthEndpointBadge hasHealthEndpoint={project.has_health_endpoint} />
                       </TableCell>
                       <TableCell className="font-mono text-xs text-muted-foreground">
-                        {formatRelativeTime(project.last_checked)}
+                        {formatRelativeTime(project.last_checked, now)}
                       </TableCell>
                       <TableCell>
                         <Sparkline values={responseTimes} />
@@ -294,18 +327,23 @@ export default function BackendServicesPage() {
           <h2 className="text-sm font-semibold text-foreground">Uptime history</h2>
           <div className="space-y-5">
             {services.map((project) => {
-              const history = projectPingLogsAscending(pingLogs, project._id).map((log) => ({
+              const logs = projectPingLogsAscending(windowedPings, project._id);
+              const history = logs.slice(-HISTORY_POINTS).map((log) => ({
                 tone: pingStatusToTone(log.status),
-                responseTimeMs: log.response_time_ms,
+                responseTimeMs: measuredResponseMs(log),
                 timestamp: log._created_at,
               }));
 
               return (
                 <div key={project._id} className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
+                  <div className="flex items-center justify-between gap-3 text-xs">
                     <span className="font-medium text-foreground">{project.project_name}</span>
-                    <span className="text-muted-foreground">
-                      {history.length} ping{history.length === 1 ? "" : "s"} recorded
+                    <span className="text-right text-muted-foreground">
+                      {!windowedPings
+                        ? "Ping history not loaded"
+                        : `${
+                            logs.length > history.length ? `latest ${history.length} of ` : ""
+                          }${logs.length} ping${logs.length === 1 ? "" : "s"} · ${pingPeriodLabel(pingLogs?.length ?? 0)}`}
                     </span>
                   </div>
                   <UptimeHistory points={history} />

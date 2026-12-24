@@ -1,3 +1,4 @@
+import { lastKnown } from "@/lib/ping-stats";
 import { pingLogsTable, projectsTable } from "@pcc/db";
 import type {
   Project,
@@ -7,12 +8,13 @@ import type {
   WidgetSummary,
   WidgetTotals,
 } from "@pcc/types";
+import { currentStatus, isFresh } from "@/lib/freshness";
 
 const CACHE_TTL_MS = 30_000;
 const PING_LOOKBACK = 200;
 let cache: { key: string; at: number; value: WidgetSummary } | null = null;
 
-function toDeployState(raw: string | undefined): WidgetDeployState {
+function toDeployState(raw: string | null | undefined): WidgetDeployState {
   switch (raw?.toLowerCase()) {
     case "ready":
       return "ready";
@@ -48,15 +50,20 @@ function bucketOf(p: WidgetProject): Bucket {
 
 const SEVERITY: Record<Bucket, number> = { down: 0, sleeping: 1, unknown: 2, up: 3 };
 
-function toWidgetProject(project: Project, responseMs: number | null): WidgetProject {
+/**
+ * Stored states older than the freshness limit go out as "unknown", so the home screen never shows
+ * a days-old "up" as current. `updatedAt` keeps the real time of that last check.
+ */
+function toWidgetProject(project: Project, responseMs: number | null, now: number): WidgetProject {
   const isBackend = project.type === "backend";
+  const backend = currentStatus(project.status, project.last_checked, now);
   return {
     id: project._id,
     name: project.project_name,
     type: project.type,
-    backend: isBackend ? project.status : null,
-    responseMs: isBackend ? responseMs : null,
-    deploy: isBackend ? null : toDeployState(project.deploy_state),
+    backend: isBackend ? backend : null,
+    responseMs: isBackend && backend !== "unknown" ? responseMs : null,
+    deploy: isBackend ? null : isFresh(project.deploy_checked, now) ? toDeployState(project.deploy_state) : "unknown",
     updatedAt: (isBackend ? project.last_checked : project.deploy_checked) ?? null,
   };
 }
@@ -76,7 +83,8 @@ export async function buildWidgetSummary(appUrl: string, limit: number): Promise
     if (!latestMs.has(ping.project_id)) latestMs.set(ping.project_id, ping.response_time_ms ?? null);
   }
 
-  const all = projects.map((p) => toWidgetProject(p, latestMs.get(p._id) ?? null));
+  const now = Date.now();
+  const all = projects.map((p) => toWidgetProject(p.type === "backend" ? { ...p, ...lastKnown(p, pings) } : p, latestMs.get(p._id) ?? null, now));
   const totals: WidgetTotals = { projects: all.length, up: 0, down: 0, sleeping: 0, unknown: 0 };
   for (const p of all) totals[bucketOf(p)] += 1;
 

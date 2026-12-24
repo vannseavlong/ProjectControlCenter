@@ -1,4 +1,14 @@
-import type { Agent, AgentStatus, Command, PingLog, Project, ProjectPlatform, ProjectType } from "@pcc/types";
+import type {
+  Agent,
+  AgentStatus,
+  Command,
+  PingLog,
+  PortfolioItemInput,
+  PortfolioResponse,
+  Project,
+  ProjectPlatform,
+  ProjectType,
+} from "@pcc/types";
 import type { PingResult, WakeResult } from "@/lib/render";
 import type { VercelDeploymentStatus } from "@/lib/vercel";
 import type { ReachabilityResult } from "@/lib/reachability";
@@ -95,6 +105,12 @@ export interface SettingSummary {
   _updated_at: string;
 }
 
+/** Wire shape returned by `PUT /api/portfolio`: the whole portfolio after the save, plus counts. */
+export interface PortfolioSaveResult extends PortfolioResponse {
+  created: number;
+  updated: number;
+}
+
 export const api = {
   projects: {
     list: () => fetchJson<{ projects: Project[] }>("/api/projects").then((r) => r.projects),
@@ -176,6 +192,14 @@ export const api = {
   },
   pingLogs: {
     list: () => fetchJson<{ pingLogs: PingLog[] }>("/api/ping-logs").then((r) => r.pingLogs),
+  },
+  portfolio: {
+    get: () => fetchJson<PortfolioResponse>("/api/portfolio"),
+    /** Adds the `portfolio` tab to the admin sheet. */
+    setup: () => fetchJson<PortfolioResponse>("/api/portfolio/setup", { method: "POST" }),
+    /** Creates or updates by slug. Fields left out of an item are kept, `null` clears one. */
+    save: (items: PortfolioItemInput[]) =>
+      fetchJson<PortfolioSaveResult>("/api/portfolio", { method: "PUT", body: JSON.stringify({ items }) }),
   },
   widgetToken: {
     status: () => fetchJson<WidgetTokenStatus>("/api/widget-admin/token"),

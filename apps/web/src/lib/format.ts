@@ -1,11 +1,11 @@
 import type { ProjectPlatform } from "@pcc/types";
 
-export function formatRelativeTime(iso: string | undefined): string {
+export function formatRelativeTime(iso: string | null | undefined, now: number = Date.now()): string {
   if (!iso) return "never";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "unknown";
 
-  const diffMs = Date.now() - date.getTime();
+  const diffMs = now - date.getTime();
   const diffSeconds = Math.round(diffMs / 1000);
   if (diffSeconds < 60) return "just now";
 
@@ -19,8 +19,8 @@ export function formatRelativeTime(iso: string | undefined): string {
   return `${diffDays}d ago`;
 }
 
-export function formatResponseTime(ms: number | undefined): string {
-  if (ms === undefined) return "—";
+export function formatResponseTime(ms: number | null | undefined): string {
+  if (ms == null) return "—";
   return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`;
 }
 

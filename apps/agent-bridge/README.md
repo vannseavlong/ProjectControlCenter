@@ -3,8 +3,7 @@
 The local daemon described in [project-control-center-plan.md](../../project-control-center-plan.md) §4.4 (Option A)
 and §10, and in [Tasks/agent-bridge.md](../../Tasks/agent-bridge.md). This is Phase 4 of the build plan — **the
 daemon is fully built and working**, not a scaffold: it polls `command_queue`, executes instructions with the Claude
-Code CLI, and writes results back to the row. The only thing still missing to make the whole feature end-to-end is
-outside this app's lane — see "What's not here" below.
+Code CLI, and writes results back to the row. The portal side is built too.
 
 ## What it does
 
@@ -187,12 +186,8 @@ to an `active` agent executes with full tool access in that agent's `local_proje
 That's the trade-off inherent to assigning a project to an active agent in this system: only mark an agent `active`
 for a project path you're comfortable letting Claude Code operate on autonomously.
 
-## What's not here
+## Testing it alone
 
 This daemon works standalone against `command_queue` — you can insert a row by hand (or via a throwaway script using
-`commandQueueTable().create(...)`) and watch it get claimed, executed, and resolved. What's still missing for the
-*whole* feature (Voice Console → agent reply) to work end-to-end is `apps/web`'s side of the queue:
-`POST /api/agents/:id/message` (currently a `501` stub) needs to actually insert into `command_queue`, and a
-`GET /api/commands/:id` route needs to exist for the frontend to poll for the result. That work is out of this app's
-lane — see `Tasks/agent-chat.md`'s "Finalized contract (2026-07-17 10:00)" entry for the agreed shape, being built by
-a separate backend/frontend session in parallel.
+`commandQueueTable().create(...)`) and watch it get claimed, executed, and resolved. The portal side
+(`POST /api/agents/:id/message` and `GET /api/commands/:id` in `apps/web`) is built too.
