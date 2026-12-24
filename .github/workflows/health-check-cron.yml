@@ -1,10 +1,11 @@
 name: Backend health-check cron
 
-# The 10-minute schedule is disabled because the runs never succeeded; this now runs only when
-# triggered manually. To re-enable, add this back under `on:`
-#   schedule:
-#     - cron: "*/10 * * * *"
+# Keeps stored statuses inside the 12-hour freshness limit (ARCHITECTURE.md §5). It does not keep free
+# Render services awake: GitHub starts scheduled runs late, sometimes by hours.
+# To switch it off, delete the two `schedule` lines, or disable the workflow on the Actions tab.
 on:
+  schedule:
+    - cron: "17 */4 * * *"
   workflow_dispatch: {}
 
 jobs:

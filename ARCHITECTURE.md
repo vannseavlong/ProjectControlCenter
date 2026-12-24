@@ -17,7 +17,7 @@ flowchart TB
     subgraph vercel["Vercel: apps/web"]
         API["API routes"]
     end
-    Cron["GitHub Actions: health-check-cron.yml<br/>manual run only since 2026-12-23"]
+    Cron["GitHub Actions: health-check-cron.yml<br/>every 4 hours, or by hand"]
     DB[("Admin Google Sheet<br/>projects, ping_logs, agents,<br/>command_queue, settings, portfolio")]
     Services["Your backends and frontends"]
     VercelAPI["Vercel API"]
@@ -47,7 +47,7 @@ Every arrow exists in code. Whether `agent-bridge` is running on any computer to
 - **Database** — not Postgres/Mongo, it's a Google Sheet accessed through `longcelot-sheet-db`. No
   database server to host either.
 - **Cron** — the one place a "separate backend" shows up, but it's not a backend, it's GitHub
-  Actions. Vercel Cron's free tier only runs daily. The schedule is switched off at the moment, see §5.
+  Actions. Vercel Cron's free tier only runs daily. The job runs every 4 hours, see §5.
 - **The one genuine exception: `agent-bridge`.** Vercel's serverless functions have no access to
   *your* laptop's filesystem, and can't run a long-lived process. Anything that needs to act on
   local project files (Claude Code executing inside a project directory) structurally cannot run
@@ -156,7 +156,9 @@ db package's" variables.
 - In production the route refuses to run without `CRON_SECRET`.
 - **History:** 89 of the 100 runs before 2026-12-24 failed. All nine failures read in detail were the 60 s limit,
   because projects were pinged one after another. GitHub also started the job every 3 to 8 hours instead of every
-  10 minutes, so it never kept a Render service awake. The schedule was switched off on 2026-12-23.
+  10 minutes, so it never kept a Render service awake. The schedule was switched off on 2026-12-23
+  and came back on 2026-12-24, every 4 hours, after two production runs recorded all 7 backends (the first took 23 s).
+  It keeps statuses current, it does not keep services awake.
 
 **What a status means.** `up`: answered. `sleeping`: timed out, usual for a free Render service, but it can also be
 broken. `down`: answered with an error or refused. `unknown`: never checked, or the last check is older than

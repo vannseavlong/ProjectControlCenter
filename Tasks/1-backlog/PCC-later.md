@@ -2,7 +2,7 @@
 
 | ID | Task | Why | Start when |
 |---|---|---|---|
-| PCC-05 | Reliable scheduler (external free service or GitHub schedule) | Statuses go stale without it | PCC-01 verified in production and the owner agrees |
+| PCC-05 | Keep Render services awake with an external scheduler | GitHub starts jobs too late for that | A sleeping service costs a real user something |
 | PCC-06 | Fill in Vercel project IDs | All frontends use a plain URL check, so failed deploys are invisible | Owner has the IDs; `VERCEL_API_TOKEN` confirmed |
 | PCC-07 | Money by project: collected, invoiced and estimated kept apart, costs, completeness | Spec 05 section 3 | One project keeps a real ledger |
 | PCC-08 | Growth Ops and YouTube numbers, read from their own source | Spec 05 section 3 | The source has reliable data |

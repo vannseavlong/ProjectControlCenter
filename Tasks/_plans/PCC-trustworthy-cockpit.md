@@ -43,8 +43,8 @@ or missing value must look stale or missing, never healthy.
 | PCC-03 Portfolio overview page | none | T3 | yes |
 | PCC-04 Reconcile docs with code | 01 to 03 | T0 | last |
 
-## Open questions
-- Turn a schedule back on? Recommended: yes, after one manual run succeeds in production.
+## Schedule
+Back on since 2026-12-24, every 4 hours, after two manual runs succeeded in production.
 
 ## Review
 A separate agent reviewed the merged diff and found four defects. All are fixed and tested: a dead sheet read that
