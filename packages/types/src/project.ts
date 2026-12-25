@@ -29,4 +29,6 @@ export interface Project extends WithTimestamps {
   /** Latest Vercel deploy state, written by the health-check cron for the widget API (frontends only). */
   deploy_state?: string;
   deploy_checked?: string;
+  /** Backends only: "Wake all" and the health check leave it alone. Blank cells arrive as `null`. */
+  paused?: boolean | null;
 }

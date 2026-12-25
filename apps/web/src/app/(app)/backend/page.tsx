@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { GitFork, MoreVertical, Pencil, Search, Server, TriangleAlert, Trash2, Zap } from "lucide-react";
+import { Suspense, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { GitFork, MoreVertical, Pause, Pencil, Play, Search, Server, TriangleAlert, Trash2 } from "lucide-react";
 import {
   Badge,
   Button,
@@ -25,13 +26,15 @@ import {
   UptimeHistory,
 } from "@pcc/ui";
 import type { PingLog, Project } from "@pcc/types";
-import { useDeleteProject, useProjects, useWakeAllProjects, useWakeProject } from "@/hooks/useProjects";
+import { useDeleteProject, usePauseProject, useProjects } from "@/hooks/useProjects";
 import { usePageSize } from "@/hooks/usePageSize";
 import { usePingLogs } from "@/hooks/usePingLogs";
+import { isPaused } from "@/lib/backends";
 import { currentStatus, statusLabel } from "@/lib/freshness";
 import { formatRelativeTime, pingStatusToTone } from "@/lib/format";
 import { failureStreak, lastKnown, measuredResponseMs, pingPeriodLabel, pingsInWindow, REPEATED_FAILURES } from "@/lib/ping-stats";
 import { AddProjectDialog } from "@/components/AddProjectDialog";
+import { WakeAllButton, WakeOrResumeButton } from "@/components/BackendActions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PageSizeSelect } from "@/components/PageSizeSelect";
 
@@ -57,21 +60,6 @@ function projectPingLogsAscending(pingLogs: PingLog[] | undefined, projectId: st
     .sort((a, b) => new Date(a._created_at).getTime() - new Date(b._created_at).getTime());
 }
 
-function WakeButton({ project }: { project: Project }) {
-  const wakeProject = useWakeProject();
-  return (
-    <Button
-      variant="secondary"
-      className="h-8 px-2 text-xs"
-      disabled={wakeProject.isPending}
-      onClick={() => wakeProject.mutate(project._id)}
-    >
-      <Zap className="size-3.5" />
-      {wakeProject.isPending ? "Waking…" : "Wake up"}
-    </Button>
-  );
-}
-
 /** Yes/No/— indicator for every row, not just a warning when it's missing — lets the user scan the whole roster at a glance. */
 function HealthEndpointBadge({ hasHealthEndpoint }: { hasHealthEndpoint: boolean | undefined }) {
   if (hasHealthEndpoint === false) {
@@ -95,6 +83,8 @@ function HealthEndpointBadge({ hasHealthEndpoint }: { hasHealthEndpoint: boolean
 
 function ProjectActionsMenu({ project }: { project: Project }) {
   const deleteProject = useDeleteProject();
+  const pauseProject = usePauseProject();
+  const paused = isPaused(project);
   // Edit dialog is rendered as a sibling of the menu (controlled), not inside a menu item: React
   // bubbles events from a portaled dialog to its React ancestors, so nesting it in the item made
   // every click inside the dialog (e.g. the health-endpoint checkbox) hit the item's handler.
@@ -112,6 +102,13 @@ function ProjectActionsMenu({ project }: { project: Project }) {
         <DropdownMenuItem onSelect={() => setEditOpen(true)}>
           <Pencil className="size-4" aria-hidden />
           Edit
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          disabled={pauseProject.isPending}
+          onSelect={() => pauseProject.mutate({ id: project._id, paused: !paused })}
+        >
+          {paused ? <Play className="size-4" aria-hidden /> : <Pause className="size-4" aria-hidden />}
+          {paused ? "Resume" : "Pause"}
         </DropdownMenuItem>
         <ConfirmDialog
           trigger={
@@ -131,33 +128,33 @@ function ProjectActionsMenu({ project }: { project: Project }) {
   );
 }
 
-function WakeAllButton({ wakeableCount }: { wakeableCount: number }) {
-  const wakeAllProjects = useWakeAllProjects();
+/** The search text can come from the address, so it is read inside a Suspense boundary as Next requires. */
+export default function BackendServicesPage() {
   return (
-    <Button
-      variant="secondary"
-      disabled={wakeAllProjects.isPending || wakeableCount === 0}
-      onClick={() => wakeAllProjects.mutate()}
-    >
-      <Zap className="size-4" />
-      {wakeAllProjects.isPending ? "Waking all…" : "Wake all"}
-    </Button>
+    <Suspense fallback={<Skeleton className="h-64 w-full" />}>
+      <BackendServicesFromAddress />
+    </Suspense>
   );
 }
 
-export default function BackendServicesPage() {
+/** The key starts the page afresh when the address changes, so an old search does not stay behind. */
+function BackendServicesFromAddress() {
+  const search = useSearchParams().get("search") ?? "";
+  return <BackendServices key={search} initialSearch={search} />;
+}
+
+function BackendServices({ initialSearch }: { initialSearch: string }) {
   const now = useNow();
   const { data: projects, isLoading, error, refetch } = useProjects();
   const { data: pingLogs } = usePingLogs();
   const windowedPings = pingLogs ? pingsInWindow(pingLogs, now) : undefined;
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(initialSearch);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = usePageSize("pcc:backend-page-size");
 
   const services = (projects ?? [])
     .filter((p) => p.type === "backend")
     .map((p) => ({ ...p, ...lastKnown(p, windowedPings ?? []) }));
-  const wakeableCount = services.filter((p) => p.platform === "render" && Boolean(p.url)).length;
 
   const query = search.trim().toLowerCase();
   const filteredServices = query
@@ -178,7 +175,7 @@ export default function BackendServicesPage() {
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-semibold">Backend Services</h1>
         <div className="flex items-center gap-2">
-          {services.length > 0 ? <WakeAllButton wakeableCount={wakeableCount} /> : null}
+          {services.length > 0 ? <WakeAllButton backends={services} /> : null}
           <AddProjectDialog type="backend" />
         </div>
       </div>
@@ -259,6 +256,7 @@ export default function BackendServicesPage() {
                     .map(measuredResponseMs)
                     .filter((ms) => ms !== undefined)
                     .slice(-SPARKLINE_POINTS);
+                  const paused = isPaused(project);
                   const status = currentStatus(project.status, project.last_checked, now);
                   const streak = failureStreak(windowedPings ?? [], project._id, now);
 
@@ -292,8 +290,11 @@ export default function BackendServicesPage() {
                         </div>
                       </TableCell>
                       <TableCell>
-                        <StatusDot tone={status} label={statusLabel(project.status, project.last_checked, now)} />
-                        {status !== "up" && streak >= REPEATED_FAILURES ? (
+                        <StatusDot
+                          tone={paused ? "unknown" : status}
+                          label={paused ? "paused" : statusLabel(project.status, project.last_checked, now)}
+                        />
+                        {!paused && status !== "up" && streak >= REPEATED_FAILURES ? (
                           <p className="text-xs text-status-down">{streak} failed checks in a row</p>
                         ) : null}
                       </TableCell>
@@ -308,7 +309,7 @@ export default function BackendServicesPage() {
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="flex items-center justify-end gap-1">
-                          <WakeButton project={project} />
+                          <WakeOrResumeButton project={project} />
                           <ProjectActionsMenu project={project} />
                         </div>
                       </TableCell>

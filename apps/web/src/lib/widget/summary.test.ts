@@ -58,4 +58,14 @@ describe("buildWidgetSummary", () => {
     );
     expect(summary.overall).toBe("down");
   });
+
+  it("leaves a paused backend out of the list and the totals", async () => {
+    const summary = await summarize([
+      { ...backend("old", "down", ago(1)), paused: true },
+      { ...backend("api", "up", ago(1)), paused: null },
+    ]);
+    expect(summary.projects.map((p) => p.id)).toEqual(["api"]);
+    expect(summary.overall).toBe("ok");
+    expect(summary.totals.projects).toBe(1);
+  });
 });

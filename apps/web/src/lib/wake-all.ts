@@ -1,5 +1,5 @@
 import { projectsTable } from "@pcc/db";
-import type { Project } from "@pcc/types";
+import { isWakeable } from "@/lib/backends";
 import { recordPingResult } from "@/lib/ping-record";
 import { wakeService, type WakeResult } from "@/lib/render";
 
@@ -9,12 +9,10 @@ export interface WakeAllResultEntry {
   wake: WakeResult;
 }
 
-/** Wakes every Render-backed backend with a url and records each result. Shared by /api/projects/wake-all and /api/widget/wake. */
+/** Wakes every Render-backed backend with a url that is not paused, and records each result. Shared by /api/projects/wake-all and /api/widget/wake. */
 export async function wakeAllBackends() {
   const backendProjects = await projectsTable().findMany({ where: { type: "backend" } });
-  const wakeable = backendProjects.filter(
-    (p): p is Project & { url: string } => p.platform === "render" && Boolean(p.url),
-  );
+  const wakeable = backendProjects.filter(isWakeable);
 
   // Each wake polls a different Render URL, not Sheets, so running them concurrently is safe —
   // only the resulting Sheets writes below need to stay sequential, same 60 reads/min quota

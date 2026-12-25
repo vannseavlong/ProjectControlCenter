@@ -39,5 +39,8 @@ export default defineTable({
     // summary endpoint never has to call Vercel live. Unset until the first cron run.
     deploy_state: string(),
     deploy_checked: date(),
+    // Set by the owner on a backend. "Wake all" and the health check skip it while true. No default:
+    // a blank cell means not paused. A sheet from before this column gets it on the first pause.
+    paused: boolean(),
   },
 });
