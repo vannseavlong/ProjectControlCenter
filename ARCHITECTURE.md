@@ -27,6 +27,7 @@ flowchart TB
 
     UI <-->|"session cookie, polled every 45 s"| API
     Widget -->|"widget token"| API
+    Daily["Daily portfolio update"] -->|"update-only key"| API
     Cron -->|"CRON_SECRET"| API
     API <-->|"longcelot-sheet-db"| DB
     API -->|"health, wake, reachability"| Services
@@ -174,6 +175,7 @@ broken. `down`: answered with an error or refused. `unknown`: never checked, or 
 | Frontend status | Works by plain URL check. In the successful runs read, all 19 frontends used it and none reported a Vercel deploy state | Run logs of 2026-12-20 to 2026-12-22 |
 | Stale statuses shown as unknown | Built 2026-12-24 | `lib/freshness.ts`, `lib/ping-stats.ts` |
 | Portfolio overview | Built 2026-12-24. Needs its sheet tab created once from the page | `app/(app)/portfolio` |
+| Daily portfolio update | Built 2026-12-25. Needs the owner to create the update key in Settings. A scheduled Claude task outside this repository sends the updates | `api/portfolio-sync`, `api/portfolio-key`, `lib/portfolio-key.ts` |
 | SEO score, thumbnails, drag to reorder | Built | `lib/seo-analyzer.ts`, `lib/og-image.ts`, `api/projects/reorder` |
 | Installable app with offline copy | Built | `public/sw.js`, `lib/offline.ts` |
 | Widget API, iOS and Android widgets | API built and tested. Use on real phones: unknown | `api/widget/**`, `apps/ios`, `apps/android` |
@@ -190,7 +192,8 @@ broken. `down`: answered with an error or refused. `unknown`: never checked, or 
 | Backend status and failure streak | `projects`, `ping_logs` | Fix or wake a service |
 | Success rate, average response, 14 days, timeouts left out of the average | `ping_logs` | Move or upgrade hosting |
 | Frontend live | Live check from the dashboard | Fix a site |
-| Portfolio status, milestone, blocker, decision due | `portfolio` tab, entered by the owner, with a review date | Continue, improve, pause or stop |
+| Portfolio status, health, milestone, blocker | `portfolio` tab, entered by the owner or the daily update. The page shows the date of each | Continue, improve, pause or stop |
+| Portfolio priority, decision, decision due | `portfolio` tab, entered by the owner only, with a review date | Continue, improve, pause or stop |
 
 | Not available yet | How to collect it |
 |---|---|

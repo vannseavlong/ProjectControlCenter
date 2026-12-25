@@ -9,6 +9,7 @@ import type {
   ProjectPlatform,
   ProjectType,
 } from "@pcc/types";
+import type { AccessTokenStatus } from "@/lib/access-token";
 import type { PingResult, WakeResult } from "@/lib/render";
 import type { VercelDeploymentStatus } from "@/lib/vercel";
 import type { ReachabilityResult } from "@/lib/reachability";
@@ -23,11 +24,6 @@ async function fetchJson<T>(input: string, init?: RequestInit): Promise<T> {
     throw new Error(body?.error ?? `Request to ${input} failed with status ${response.status}`);
   }
   return response.json() as Promise<T>;
-}
-
-export interface WidgetTokenStatus {
-  configured: boolean;
-  createdAt: string | null;
 }
 
 export interface CreateProjectInput {
@@ -202,10 +198,16 @@ export const api = {
       fetchJson<PortfolioSaveResult>("/api/portfolio", { method: "PUT", body: JSON.stringify({ items }) }),
   },
   widgetToken: {
-    status: () => fetchJson<WidgetTokenStatus>("/api/widget-admin/token"),
+    status: () => fetchJson<AccessTokenStatus>("/api/widget-admin/token"),
     /** Creates or rotates — the raw `token` is only ever returned by this call. */
     create: () => fetchJson<{ token: string; createdAt: string }>("/api/widget-admin/token", { method: "POST" }),
-    revoke: () => fetchJson<WidgetTokenStatus>("/api/widget-admin/token", { method: "DELETE" }),
+    revoke: () => fetchJson<AccessTokenStatus>("/api/widget-admin/token", { method: "DELETE" }),
+  },
+  portfolioKey: {
+    status: () => fetchJson<AccessTokenStatus>("/api/portfolio-key"),
+    /** Creates or replaces: the raw `token` is only ever returned by this call. */
+    create: () => fetchJson<{ token: string; createdAt: string }>("/api/portfolio-key", { method: "POST" }),
+    revoke: () => fetchJson<AccessTokenStatus>("/api/portfolio-key", { method: "DELETE" }),
   },
   settings: {
     list: () => fetchJson<{ settings: SettingSummary[] }>("/api/settings").then((r) => r.settings),

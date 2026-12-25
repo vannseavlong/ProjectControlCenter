@@ -3,7 +3,7 @@ import { ExternalLink } from "lucide-react";
 import { Badge, Card, StatusDot, cn, type StatusDotTone } from "@pcc/ui";
 import type { PortfolioHealth, PortfolioItem } from "@pcc/types";
 import { PortfolioEditDialog } from "@/components/PortfolioEditDialog";
-import { HEALTH_LABELS, NOT_SET, displayValue, isMilestoneOverdue, reviewedLabel } from "@/lib/portfolio";
+import { HEALTH_LABELS, NOT_SET, autoUpdateLabel, displayValue, isMilestoneOverdue, reviewedLabel } from "@/lib/portfolio";
 
 const HEALTH_TONES: Record<PortfolioHealth, StatusDotTone> = {
   green: "up",
@@ -31,6 +31,7 @@ function Field({ label, missing, wide = false, children }: FieldProps) {
 
 export function PortfolioCard({ item, today }: { item: PortfolioItem; today: string }) {
   const overdue = isMilestoneOverdue(item, today);
+  const autoLabel = autoUpdateLabel(item, today);
   const decisionDue = item.decision_due !== null && item.decision_due <= today;
 
   return (
@@ -88,7 +89,10 @@ export function PortfolioCard({ item, today }: { item: PortfolioItem; today: str
         </Field>
       </dl>
 
-      <p className="text-xs text-muted-foreground">{reviewedLabel(item, today)}</p>
+      <div className="space-y-0.5 text-xs text-muted-foreground">
+        <p>{reviewedLabel(item, today)}</p>
+        {autoLabel ? <p>{autoLabel}</p> : null}
+      </div>
     </Card>
   );
 }

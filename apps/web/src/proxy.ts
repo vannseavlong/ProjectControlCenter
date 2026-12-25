@@ -19,8 +19,11 @@ const PUBLIC_PREFIXES = [
  * route — widgets can't hold a browser session. Deliberately does NOT cover `/api/widget-admin`
  * (token create/revoke), which stays behind the session cookie. Token hashing needs node:crypto,
  * so the check lives in the route handler, not here on the Edge.
+ *
+ * `/api/portfolio-sync` works the same way with its own update-only key. Creating and revoking that
+ * key (`/api/portfolio-key`) stays behind the session cookie.
  */
-const BEARER_PREFIXES = ["/api/widget"];
+const BEARER_PREFIXES = ["/api/widget", "/api/portfolio-sync"];
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;

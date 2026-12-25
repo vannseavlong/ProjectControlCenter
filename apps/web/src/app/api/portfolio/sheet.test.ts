@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getAdapter } from "@pcc/db";
+import { beforeEach, describe, expect, it } from "vitest";
+import { createFakeSheet } from "@/test/fake-sheet";
 import { GET, PUT } from "./route";
 import { POST } from "./setup/route";
 
@@ -7,44 +7,7 @@ import { POST } from "./setup/route";
  * Runs the routes through the real `@pcc/db` and lsdb code. Only the Google client is replaced, by
  * tabs held in memory, so these tests cover what lsdb writes, reads back and how many calls it makes.
  */
-const tabs = new Map<string, string[][]>();
-let calls: string[] = [];
-
-const client = {
-  getSheetNames: async () => [...tabs.keys()],
-  addSheet: async (_id: string, name: string) => {
-    calls.push(`add ${name}`);
-    tabs.set(name, []);
-  },
-  formatSheet: async () => {},
-  writeHeader: async (_id: string, name: string, headers: string[]) => {
-    calls.push(`header ${name}`);
-    tabs.get(name)![0] = headers;
-  },
-  getAllRows: (() => {
-    let pending: Promise<string[][]> | undefined;
-    // Like the real client: reads that overlap share one request.
-    return (_id: string, name: string) =>
-      (pending ??= (async () => {
-        calls.push(`read ${name}`);
-        await Promise.resolve();
-        pending = undefined;
-        const rows = tabs.get(name);
-        if (!rows) {
-          throw Object.assign(new Error(`Unable to parse range: ${name}!A:ZZ`), { code: 400, status: 400 });
-        }
-        return rows.map((cells) => [...cells]);
-      })());
-  })(),
-  appendRows: async (_id: string, name: string, rows: string[][]) => {
-    calls.push(`append ${name}`);
-    tabs.get(name)!.push(...rows);
-  },
-  updateRow: async (_id: string, name: string, rowNumber: number, values: string[]) => {
-    calls.push(`write ${name}`);
-    tabs.get(name)![rowNumber - 1] = values;
-  },
-};
+const { tabs, calls, install } = createFakeSheet();
 
 const put = async (body: unknown) => {
   const response = await PUT(
@@ -58,21 +21,12 @@ const cell = (rowIndex: number, column: string) => {
 };
 
 beforeEach(async () => {
-  for (const name of [
-    "ADMIN_SHEET_ID",
-    "GOOGLE_CLIENT_ID",
-    "GOOGLE_CLIENT_SECRET",
-    "GOOGLE_REDIRECT_URI",
-    "ADMIN_OAUTH_REFRESH_TOKEN",
-  ]) {
-    vi.stubEnv(name, "test");
-  }
-  Reflect.set(getAdapter(), "client", client);
+  install();
   tabs.clear();
   tabs.set("projects", [["_id", "project_name"], ["1", "Untouched"]]);
   expect(await (await GET()).json()).toEqual({ ready: false, items: [] });
   await POST();
-  calls = [];
+  calls.length = 0;
 });
 
 describe("portfolio on the real sheet library", () => {
@@ -124,7 +78,7 @@ describe("portfolio on the real sheet library", () => {
     expect((await put(items)).body).toMatchObject({ created: 50 });
     expect(calls.filter((call) => call === "append portfolio")).toHaveLength(1);
 
-    calls = [];
+    calls.length = 0;
     const renamed = await put(items.map((entry) => ({ ...entry, name: `New ${entry.slug}` })));
     expect(renamed.body).toMatchObject({ created: 0, updated: 50 });
     expect(new Set(renamed.body.items.map((entry: { name: string }) => entry.name)).size).toBe(50);

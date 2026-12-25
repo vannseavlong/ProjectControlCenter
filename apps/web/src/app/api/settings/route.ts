@@ -1,5 +1,6 @@
 import { settingsTable } from "@pcc/db";
 import type { SettingRow } from "@pcc/types";
+import { PORTFOLIO_KEY_PREFIX } from "@/lib/portfolio-key";
 import { WIDGET_TOKEN_KEY_PREFIX } from "@/lib/widget/token";
 import { apiError, apiOk, withApiErrorHandling } from "@/lib/api-response";
 
@@ -91,6 +92,9 @@ export async function POST(request: Request) {
 
     if (inputs.some((input) => input.key.startsWith(WIDGET_TOKEN_KEY_PREFIX))) {
       return apiError(400, "Widget token settings are managed via /api/widget-admin/token");
+    }
+    if (inputs.some((input) => input.key.startsWith(PORTFOLIO_KEY_PREFIX))) {
+      return apiError(400, "Portfolio update key settings are managed via /api/portfolio-key");
     }
 
     const results: SettingRow[] = [];
