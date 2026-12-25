@@ -165,13 +165,18 @@ db package's" variables.
 wake-up with a 429. Usual for a free Render service, but it can also be broken. `down`: answered with an error or refused. `unknown`: never checked, or the last check is older than
 12 hours (`STALE_AFTER_HOURS` in `lib/freshness.ts`). When a ping is newer than the stored status, the ping wins.
 
+**Paused backends.** The owner can pause a backend (`projects.paused`). "Wake all", the widget's wake and the
+scheduled check never call it, it shows as "paused", and it is left out of the dashboard counts, warnings and
+widgets. Resume it to bring it back. The first pause adds the `paused` column to the sheet. Editing a paused
+backend does not call it either.
+
 ## 6. Feature status, 2026-12-24
 
 | Feature | Status | Evidence |
 |---|---|---|
 | Sign-in: password or Google, one allowed email | Built | `apps/web/src/proxy.ts`, `api/auth/**` |
 | Project, agent and settings records | Built | `api/projects`, `api/agents`, `api/settings` |
-| Backend health check, wake one, wake all | Built. Scheduled runs mostly failed before this change | §5 |
+| Backend health check, wake one, wake all, pause | Built. Scheduled runs mostly failed before this change | §5 |
 | Frontend status | Works by plain URL check. In the successful runs read, all 19 frontends used it and none reported a Vercel deploy state | Run logs of 2026-12-20 to 2026-12-22 |
 | Stale statuses shown as unknown | Built 2026-12-24 | `lib/freshness.ts`, `lib/ping-stats.ts` |
 | Portfolio overview | Built 2026-12-24. Needs its sheet tab created once from the page | `app/(app)/portfolio` |

@@ -8,6 +8,7 @@ import type {
   WidgetSummary,
   WidgetTotals,
 } from "@pcc/types";
+import { isPaused } from "@/lib/backends";
 import { currentStatus, isFresh } from "@/lib/freshness";
 
 const CACHE_TTL_MS = 30_000;
@@ -84,7 +85,8 @@ export async function buildWidgetSummary(appUrl: string, limit: number): Promise
   }
 
   const now = Date.now();
-  const all = projects.map((p) => toWidgetProject(p.type === "backend" ? { ...p, ...lastKnown(p, pings) } : p, latestMs.get(p._id) ?? null, now));
+  // The widgets have no "paused" state, and a paused backend needs no attention: left out entirely.
+  const all = projects.filter((p) => !isPaused(p)).map((p) => toWidgetProject(p.type === "backend" ? { ...p, ...lastKnown(p, pings) } : p, latestMs.get(p._id) ?? null, now));
   const totals: WidgetTotals = { projects: all.length, up: 0, down: 0, sleeping: 0, unknown: 0 };
   for (const p of all) totals[bucketOf(p)] += 1;
 

@@ -35,6 +35,23 @@ export function useUpdateProject() {
   });
 }
 
+/** Pausing keeps "Wake all" and the health check away from a backend. */
+export function usePauseProject() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, paused }: { id: string; paused: boolean }) => api.projects.update(id, { paused }),
+    onSuccess: (project, { paused }) => {
+      queryClient.invalidateQueries({ queryKey: PROJECTS_KEY });
+      toast.success(
+        paused
+          ? `${project.project_name} is paused. "Wake all" and the automatic checks skip it`
+          : `${project.project_name} is resumed`,
+      );
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+}
+
 export function useDeleteProject() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -100,7 +117,7 @@ export function useWakeAllProjects() {
     onSuccess: ({ total, woken }) => {
       queryClient.invalidateQueries({ queryKey: PROJECTS_KEY });
       if (total === 0) {
-        toast.error("No Render-backed backend services to wake");
+        toast.error("No backend to wake: none on Render, or all paused");
       } else if (woken === total) {
         toast.success(`All ${total} service${total === 1 ? "" : "s"} are awake`);
       } else {

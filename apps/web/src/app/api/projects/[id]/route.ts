@@ -1,6 +1,7 @@
-import { agentsTable, pingLogsTable, projectsTable } from "@pcc/db";
+import { addMissingProjectColumns, agentsTable, pingLogsTable, projectsTable } from "@pcc/db";
 import type { ProjectPlatform, ProjectType } from "@pcc/types";
 import { apiError, apiOk, withApiErrorHandling } from "@/lib/api-response";
+import { isPaused } from "@/lib/backends";
 import { fetchOgImageUrl } from "@/lib/og-image";
 import { pingHealth } from "@/lib/render";
 
@@ -70,11 +71,24 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       data.has_health_endpoint = has_health_endpoint;
     }
 
+    if ("paused" in body) {
+      const { paused } = body;
+      if (typeof paused !== "boolean") {
+        return apiError(400, "paused must be a boolean");
+      }
+      if (existing.type !== "backend") {
+        return apiError(400, "Only a backend can be paused");
+      }
+      data.paused = paused;
+    }
+
     // Best-effort re-scrape of the thumbnail, and (for backend services) a re-probe of `/health`,
     // whenever `url` is being set (same rationale as POST /api/projects — see
     // Tasks/app-backend.md §3). Run concurrently, same as on create. effectiveType accounts for
     // `type` being changed in this same request, not just the project's existing stored type.
-    const urlBeingSet = typeof data.url === "string" && data.url.length > 0;
+    // The edit form always sends `url`, so without the pause check any edit would wake a paused backend.
+    const paused = isPaused({ paused: typeof data.paused === "boolean" ? data.paused : existing.paused });
+    const urlBeingSet = typeof data.url === "string" && data.url.length > 0 && !paused;
     const effectiveType = (typeof data.type === "string" ? data.type : existing.type) as ProjectType;
     const [thumbnailUrl, healthProbe] = await Promise.all([
       urlBeingSet ? fetchOgImageUrl(data.url as string) : Promise.resolve(null),
@@ -95,6 +109,11 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
     if (Object.keys(data).length === 0) {
       return apiError(400, "No editable fields present in request body");
+    }
+
+    // lsdb drops a value whose column has no header, so pausing would seem to work and do nothing.
+    if ("paused" in data && !("paused" in existing)) {
+      await addMissingProjectColumns();
     }
 
     await projectsTable().update({ where: { _id: id }, data });

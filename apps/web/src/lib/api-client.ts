@@ -39,7 +39,7 @@ export interface CreateProjectInput {
 }
 
 /** Partial update — only fields present are applied; matches `PATCH /api/projects/[id]`'s "present in body" semantics exactly. */
-export type UpdateProjectInput = Partial<CreateProjectInput>;
+export type UpdateProjectInput = Partial<CreateProjectInput> & { paused?: boolean };
 
 /** Wire shape returned by `GET /api/projects/:id/deploy-status` — `deployment`/`reachability` are mutually exclusive, see that route. */
 export interface DeployStatusResult {
@@ -116,7 +116,7 @@ export const api = {
       ),
     health: (id: string) => fetchJson<{ project: Project; ping: PingResult }>(`/api/projects/${id}/health`),
     wake: (id: string) => fetchJson<{ project: Project; wake: WakeResult }>(`/api/projects/${id}/wake`, { method: "POST" }),
-    /** Wakes every Render-backed backend project in one call — see `POST /api/projects/wake-all`. */
+    /** Wakes every Render-backed backend project that is not paused in one call — see `POST /api/projects/wake-all`. */
     wakeAll: () => fetchJson<WakeAllResult>("/api/projects/wake-all", { method: "POST" }),
     /**
      * `reachability` is only populated as a fallback for non-Vercel-hosted projects (or a Vercel

@@ -13,7 +13,7 @@ Two backends showed "down, 6 failed checks in a row" on 2026-12-25. Both answere
 ## Done when
 - [x] Tests for 429, 503 and the longer wait
 - [x] Lint, type-check, tests, build pass
-- [ ] Production no longer shows the two backends as down
+- [x] Production no longer shows the two backends as down
 
 ## Known limits
 A broken service that Render keeps rate limiting also shows "sleeping". Old red bars in the history stay.

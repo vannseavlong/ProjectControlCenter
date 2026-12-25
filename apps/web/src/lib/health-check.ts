@@ -1,5 +1,6 @@
 import { dropPendingReads, pingLogsTable, projectsTable } from "@pcc/db";
 import type { Project, ProjectStatus } from "@pcc/types";
+import { isPaused } from "./backends";
 import { toPingRecord, type PingRecord } from "./ping-record";
 import { pingUrl } from "./reachability";
 import { pingHealth, type PingResult } from "./render";
@@ -76,7 +77,7 @@ const byOldest = (field: "last_checked" | "deploy_checked") => (a: Project, b: P
   (a[field] ?? "").localeCompare(b[field] ?? "");
 
 /**
- * Pings every backend and frontend at the same time, then writes to the sheet one call at a time
+ * Pings every backend that is not paused, and every frontend, at the same time, then writes to the sheet one call at a time
  * (Sheets allows 60 requests per minute), backends first.
  */
 export async function runHealthCheck(): Promise<HealthCheckOutcome> {
@@ -86,7 +87,7 @@ export async function runHealthCheck(): Promise<HealthCheckOutcome> {
     sheetCall(tab, work, Math.min(WRITE_TIMEOUT_MS, deadline - Date.now()), "Sheet write");
 
   const projects = await sheetCall("projects", projectsTable().findMany(), READ_TIMEOUT_MS, "Reading projects");
-  const backends = projects.filter((p) => p.type === "backend").sort(byOldest("last_checked"));
+  const backends = projects.filter((p) => p.type === "backend" && !isPaused(p)).sort(byOldest("last_checked"));
   const frontends = projects.filter((p) => p.type === "frontend").sort(byOldest("deploy_checked"));
 
   const report: HealthCheckReport = {

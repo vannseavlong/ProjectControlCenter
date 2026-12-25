@@ -4,9 +4,11 @@ import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Activity, Server, Globe, Users, Timer, CheckCircle2, TriangleAlert } from "lucide-react";
 import { AreaTrendChart, Card, CoreGauge, DonutChart, EmptyState, Skeleton, StatusDot, type DonutChartSlice } from "@pcc/ui";
+import { BackendQuickActions } from "@/components/BackendQuickActions";
 import { useDeployStatuses, useProjects } from "@/hooks/useProjects";
 import { useAgents } from "@/hooks/useAgents";
 import { usePingLogs } from "@/hooks/usePingLogs";
+import { isPaused } from "@/lib/backends";
 import { currentStatus, isFresh, STALE_AFTER_HOURS } from "@/lib/freshness";
 import { formatRelativeTime, formatResponseTime, projectLiveTone } from "@/lib/format";
 import {
@@ -84,9 +86,12 @@ export default function DashboardPage() {
   // Windowed again here because an offline copy can be days older than the response it came from.
   const windowedPings = pingsInWindow(pingLogs ?? [], now);
 
-  const backendProjects = (projects ?? [])
+  const allBackends = (projects ?? [])
     .filter((p) => p.type === "backend")
     .map((p) => ({ ...p, ...lastKnown(p, windowedPings) }));
+  // Paused backends are not checked, so they are in no count, warning or chart below.
+  const backendProjects = allBackends.filter((p) => !isPaused(p));
+  const backendPaused = allBackends.length - backendProjects.length;
   // Stored by the last check, which may be days old, so it only counts while fresh.
   const backendTones = backendProjects.map((p) => currentStatus(p.status, p.last_checked, now));
   const backendUp = backendTones.filter((tone) => tone === "up").length;
@@ -113,9 +118,11 @@ export default function DashboardPage() {
 
   const projectById = new Map((projects ?? []).map((p) => [p._id, p]));
 
-  const stats = pingStats(windowedPings);
+  const pausedIds = new Set(allBackends.filter(isPaused).map((p) => p._id));
+  const activePings = windowedPings.filter((log) => !pausedIds.has(log.project_id));
+  const stats = pingStats(activePings);
   const pingPeriod = pingPeriodLabel(pingLogs?.length ?? 0);
-  const responseTimeTrend = buildResponseTimeTrend(windowedPings, now);
+  const responseTimeTrend = buildResponseTimeTrend(activePings, now);
 
   // The projects and pings are fetched separately, so a service already back up may still have
   // failures as its newest known pings: only name the ones whose status agrees.
@@ -187,12 +194,18 @@ export default function DashboardPage() {
         </dl>
       </div>
 
+      <BackendQuickActions backends={allBackends} now={now} />
+
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         <SummaryCard
           icon={Server}
           label="Backend up"
           value={projects ? `${backendUp} / ${backendProjects.length}` : "—"}
-          hint={backendUnknown > 0 ? `${backendUnknown} unknown` : undefined}
+          hint={
+            [backendUnknown > 0 && `${backendUnknown} unknown`, backendPaused > 0 && `${backendPaused} paused`]
+              .filter(Boolean)
+              .join(", ") || undefined
+          }
           loading={projectsLoading}
         />
         <SummaryCard
