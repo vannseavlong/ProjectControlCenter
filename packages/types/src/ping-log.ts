@@ -7,3 +7,6 @@ export interface PingLog extends WithTimestamps {
   status: PingStatus;
   response_time_ms?: number;
 }
+
+/** A ping as the screens get it, without the bookkeeping fields the sheet adds. */
+export type PingEntry = Omit<PingLog, "_updated_at">;

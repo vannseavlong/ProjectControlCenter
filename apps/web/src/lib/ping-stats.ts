@@ -1,4 +1,4 @@
-import type { PingLog, Project, ProjectStatus } from "@pcc/types";
+import type { PingEntry, Project, ProjectStatus } from "@pcc/types";
 import { isFresh } from "./freshness";
 
 /** What `GET /api/ping-logs` returns, and so the period every ping number on screen covers. */
@@ -8,7 +8,7 @@ export const PING_MAX_ROWS = 2000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Drops pings outside the window, including rows whose timestamp can't be read. */
-export function pingsInWindow(pingLogs: PingLog[], now: number): PingLog[] {
+export function pingsInWindow<T extends PingEntry>(pingLogs: T[], now: number): T[] {
   const cutoff = now - PING_WINDOW_DAYS * DAY_MS;
   return pingLogs.filter((log) => new Date(log._created_at).getTime() >= cutoff);
 }
@@ -24,7 +24,7 @@ export function pingPeriodLabel(fetchedRows: number): string {
  * How long the service took to answer, or `undefined` when it didn't: a timeout only records how
  * long we waited, and an empty sheet cell arrives as `null`.
  */
-export function measuredResponseMs(log: PingLog): number | undefined {
+export function measuredResponseMs(log: PingEntry): number | undefined {
   if (log.status === "timeout") return undefined;
   return log.response_time_ms ?? undefined;
 }
@@ -41,7 +41,7 @@ export interface PingStats {
   avgResponseMs: number | undefined;
 }
 
-export function pingStats(pingLogs: PingLog[]): PingStats {
+export function pingStats(pingLogs: PingEntry[]): PingStats {
   const successes = pingLogs.filter((log) => log.status === "success").length;
   return {
     count: pingLogs.length,
@@ -51,7 +51,7 @@ export function pingStats(pingLogs: PingLog[]): PingStats {
 }
 
 /** Daily average response times, oldest first. Days without a measurement are left out: 0ms would read as "instant". */
-export function buildResponseTimeTrend(pingLogs: PingLog[], now: number): { label: string; value: number }[] {
+export function buildResponseTimeTrend(pingLogs: PingEntry[], now: number): { label: string; value: number }[] {
   const byDay = new Map<string, number[]>();
   for (const log of pingsInWindow(pingLogs, now)) {
     const ms = measuredResponseMs(log);
@@ -72,7 +72,7 @@ export function buildResponseTimeTrend(pingLogs: PingLog[], now: number): { labe
  * How many checks in a row this project has failed, newest backwards to the first success. Only
  * fresh pings count, so an old failure is never presented as an ongoing one.
  */
-export function failureStreak(pingLogs: PingLog[], projectId: string, now: number): number {
+export function failureStreak(pingLogs: PingEntry[], projectId: string, now: number): number {
   const recent = pingLogs
     .filter((log) => log.project_id === projectId && isFresh(log._created_at, now))
     .sort((a, b) => new Date(b._created_at).getTime() - new Date(a._created_at).getTime());
@@ -80,7 +80,7 @@ export function failureStreak(pingLogs: PingLog[], projectId: string, now: numbe
   return firstSuccess === -1 ? recent.length : firstSuccess;
 }
 
-const STATUS_BY_PING: Record<PingLog["status"], ProjectStatus> = { success: "up", timeout: "sleeping", error: "down" };
+const STATUS_BY_PING: Record<PingEntry["status"], ProjectStatus> = { success: "up", timeout: "sleeping", error: "down" };
 /** One check writes its ping row a little after the time it puts in `last_checked`. */
 const SAME_CHECK_MS = 60_000;
 
@@ -91,9 +91,9 @@ const SAME_CHECK_MS = 60_000;
  */
 export function lastKnown(
   project: Pick<Project, "_id" | "status" | "last_checked">,
-  pingLogs: PingLog[],
+  pingLogs: PingEntry[],
 ): Pick<Project, "status" | "last_checked"> {
-  let newest: PingLog | undefined;
+  let newest: PingEntry | undefined;
   let newestAt = project.last_checked ? Date.parse(project.last_checked) + SAME_CHECK_MS : 0;
   if (Number.isNaN(newestAt)) newestAt = 0;
   for (const log of pingLogs) {
