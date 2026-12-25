@@ -1,7 +1,8 @@
-import { dropPendingReads, pingLogsTable, projectsTable } from "@pcc/db";
+import { deletePingLogsBefore, dropPendingReads, pingLogsTable, projectsTable } from "@pcc/db";
 import type { Project, ProjectStatus } from "@pcc/types";
 import { isPaused } from "./backends";
 import { toPingRecord, type PingRecord } from "./ping-record";
+import { DAY_MS, PING_RETENTION_DAYS } from "./ping-stats";
 import { pingUrl } from "./reachability";
 import { pingHealth, type PingResult } from "./render";
 import { getLatestDeployment } from "./vercel";
@@ -27,6 +28,8 @@ export interface HealthCheckReport {
   /** Project ids not written because the time budget ran out. */
   skipped: string[];
   errors: string[];
+  /** Pings older than `PING_RETENTION_DAYS` removed from the sheet. */
+  oldPingsDeleted: number;
   deploys: DeployReport;
 }
 
@@ -95,6 +98,7 @@ export async function runHealthCheck(): Promise<HealthCheckOutcome> {
     results: [],
     skipped: [],
     errors: [],
+    oldPingsDeleted: 0,
     deploys: { frontends: frontends.length, recorded: 0, viaReachability: 0, unchanged: 0, skipped: [], errors: [] },
   };
 
@@ -146,6 +150,21 @@ export async function runHealthCheck(): Promise<HealthCheckOutcome> {
       if (viaPing) report.deploys.viaReachability += 1;
     } catch (err) {
       report.deploys.errors.push(`${project.project_name}: ${describeError(err)}`);
+    }
+  }
+
+  // Last, so that cleaning up never costs a status. What doesn't fit now is done by the next run.
+  if (canWrite()) {
+    try {
+      report.oldPingsDeleted = await write(
+        "ping_logs",
+        deletePingLogsBefore(
+          Date.now() - PING_RETENTION_DAYS * DAY_MS,
+          Math.min(deadline, Date.now() + WRITE_TIMEOUT_MS),
+        ),
+      );
+    } catch (err) {
+      report.errors.push(`old pings: ${describeError(err)}`);
     }
   }
 

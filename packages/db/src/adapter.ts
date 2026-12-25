@@ -51,6 +51,9 @@ export function getAdapter(): SheetAdapter {
   return adapter;
 }
 
+/** The one spreadsheet this tool uses. */
+export const getAdminSheetId = (): string => requireEnv("ADMIN_SHEET_ID");
+
 /**
  * Forgets cached and in-flight reads of one tab. lsdb lets overlapping reads share one request, so
  * after a request that never answers, every later read of that tab would wait on it too.

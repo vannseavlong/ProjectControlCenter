@@ -4,8 +4,10 @@ import { isFresh } from "./freshness";
 /** What `GET /api/ping-logs` returns, and so the period every ping number on screen covers. */
 export const PING_WINDOW_DAYS = 14;
 export const PING_MAX_ROWS = 2000;
+/** Older pings are deleted from the sheet by the health check. Must stay above `PING_WINDOW_DAYS`. */
+export const PING_RETENTION_DAYS = 30;
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+export const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Drops pings outside the window, including rows whose timestamp can't be read. */
 export function pingsInWindow<T extends PingEntry>(pingLogs: T[], now: number): T[] {

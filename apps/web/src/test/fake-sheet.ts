@@ -1,6 +1,10 @@
 import { getAdapter } from "@pcc/db";
 import { vi } from "vitest";
 
+interface DeleteRows {
+  deleteDimension: { range: { sheetId: number; startIndex: number; endIndex: number } };
+}
+
 /**
  * Tabs held in memory in place of the Google client. The code under test then runs through the real
  * `@pcc/db` and lsdb code, so a test covers what lsdb writes, reads back and how many calls it makes.
@@ -23,6 +27,22 @@ export function createFakeSheet() {
   }
 
   const client = {
+    invalidateCache: () => {},
+    sheets: {
+      spreadsheets: {
+        get: async () => ({
+          data: { sheets: [...tabs.keys()].map((title, sheetId) => ({ properties: { title, sheetId } })) },
+        }),
+        batchUpdate: async ({ requestBody }: { requestBody: { requests: DeleteRows[] } }) => {
+          for (const { deleteDimension } of requestBody.requests) {
+            const { sheetId, startIndex, endIndex } = deleteDimension.range;
+            const name = [...tabs.keys()][sheetId]!;
+            calls.push(`delete block ${name}`);
+            tabs.get(name)!.splice(startIndex, endIndex - startIndex);
+          }
+        },
+      },
+    },
     getSheetNames: async () => [...tabs.keys()],
     addSheet: async (_id: string, name: string) => {
       calls.push(`add ${name}`);

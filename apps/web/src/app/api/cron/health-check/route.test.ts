@@ -1,10 +1,11 @@
 import type { Project } from "@pcc/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const db = vi.hoisted(() => ({ findMany: vi.fn(), update: vi.fn(), createMany: vi.fn(), dropPendingReads: vi.fn() }));
+const db = vi.hoisted(() => ({ findMany: vi.fn(), update: vi.fn(), createMany: vi.fn(), dropPendingReads: vi.fn(), deleteOld: vi.fn() }));
 vi.mock("@pcc/db", () => ({
   ValidationError: class extends Error {},
   dropPendingReads: db.dropPendingReads,
+  deletePingLogsBefore: db.deleteOld,
   projectsTable: () => ({ findMany: db.findMany, update: db.update }),
   pingLogsTable: () => ({ createMany: db.createMany }),
 }));
@@ -53,6 +54,7 @@ beforeEach(() => {
   db.findMany.mockResolvedValue([...make("backend", 2), ...make("frontend", 2)]);
   db.update.mockResolvedValue(1);
   db.createMany.mockResolvedValue([]);
+  db.deleteOld.mockResolvedValue(3);
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -83,11 +85,23 @@ describe("GET /api/cron/health-check", () => {
       ],
       skipped: [],
       errors: [],
+      oldPingsDeleted: 3,
       deploys: { frontends: 2, recorded: 2, viaReachability: 2, unchanged: 0, skipped: [], errors: [] },
     });
     expect(db.createMany).toHaveBeenCalledOnce();
     expect(db.createMany.mock.calls[0]![0]).toHaveLength(2);
     expect(updatedIds()).toEqual(["backend-0", "backend-1", "frontend-0", "frontend-1"]);
+  });
+
+  it("clears pings older than 30 days last, and a failure there does not fail the check", async () => {
+    db.deleteOld.mockRejectedValue(new Error("quota"));
+    const start = Date.now();
+    const { res, body } = await run();
+    expect(res.status).toBe(200);
+    expect(body.checked).toBe(2);
+    expect(body.errors).toEqual(["old pings: quota"]);
+    expect(start - db.deleteOld.mock.calls[0]![0]).toBe(30 * 24 * 60 * 60 * 1000);
+    expect(db.deleteOld.mock.invocationCallOrder[0]).toBeGreaterThan(Math.max(...db.update.mock.invocationCallOrder));
   });
 
   it("finishes in budget with 7 hanging backends, 19 hanging frontends and 1 s writes", async () => {
