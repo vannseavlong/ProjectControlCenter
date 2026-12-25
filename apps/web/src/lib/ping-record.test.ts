@@ -22,12 +22,14 @@ it.each([
   { ok: true, timedOut: false, detected: true, log: "success", status: "up" },
   { ok: true, timedOut: false, detected: false, log: "success", status: "up" },
   { ok: false, timedOut: true, detected: null, log: "timeout", status: "sleeping" },
+  { ok: false, timedOut: false, code: 429, detected: null, log: "timeout", status: "sleeping" },
+  { ok: false, timedOut: false, code: 503, detected: null, log: "error", status: "down" },
   { ok: false, timedOut: false, detected: null, log: "error", status: "down" },
-])("stores ok=$ok timedOut=$timedOut detected=$detected as $status", async ({ ok, timedOut, detected, log, status }) => {
+])("stores ok=$ok timedOut=$timedOut code=$code detected=$detected as $status", async ({ ok, timedOut, code, detected, log, status }) => {
   const saved = await recordPingResult(project, {
     ok,
     timedOut,
-    statusCode: null,
+    statusCode: code ?? null,
     responseTimeMs: 42,
     healthEndpointDetected: detected,
   });

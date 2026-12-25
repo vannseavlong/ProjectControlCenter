@@ -23,7 +23,7 @@ The Portfolio page is only as current as the last import by hand. The owner aske
 - [x] Lint, type-check, tests, build pass
 - [x] Key card and portfolio card checked in a browser with a fake API, 1280 and 360 px
 - [x] Reviewed by an agent that did not write the code
-- [ ] Owner created the key and the first daily update arrived in production
+- [x] Owner created the key and the first daily update arrived in production
 
 ## Known limits
 - lsdb writes a whole row, as the page's own save already did. A formula the owner adds in an extra column of the `portfolio` tab becomes plain text at the next update.

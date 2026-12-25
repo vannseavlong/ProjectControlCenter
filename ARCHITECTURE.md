@@ -161,8 +161,8 @@ db package's" variables.
   and came back on 2026-12-24, every 4 hours, after two production runs recorded all 7 backends (the first took 23 s).
   It keeps statuses current, it does not keep services awake.
 
-**What a status means.** `up`: answered. `sleeping`: timed out, usual for a free Render service, but it can also be
-broken. `down`: answered with an error or refused. `unknown`: never checked, or the last check is older than
+**What a status means.** `up`: answered. `sleeping`: timed out, or Render refused the
+wake-up with a 429. Usual for a free Render service, but it can also be broken. `down`: answered with an error or refused. `unknown`: never checked, or the last check is older than
 12 hours (`STALE_AFTER_HOURS` in `lib/freshness.ts`). When a ping is newer than the stored status, the ping wins.
 
 ## 6. Feature status, 2026-12-24

@@ -1,6 +1,6 @@
 import { pingLogsTable, projectsTable } from "@pcc/db";
 import type { PingLog, PingStatus, Project, ProjectStatus } from "@pcc/types";
-import type { PingResult } from "./render";
+import { RATE_LIMITED_STATUS, type PingResult } from "./render";
 
 export interface RecordedPing {
   project: Project;
@@ -20,8 +20,10 @@ export interface PingRecord {
  * timed-out result (`null`) leaves `has_health_endpoint` untouched instead of guessing `false`.
  */
 export function toPingRecord(project: Project, result: PingResult): PingRecord {
-  const pingStatus: PingStatus = result.ok ? "success" : result.timedOut ? "timeout" : "error";
-  const status: ProjectStatus = result.ok ? "up" : result.timedOut ? "sleeping" : "down";
+  // No answer from the service itself: it timed out, or Render turned the request away (429).
+  const noAnswer = result.timedOut || result.statusCode === RATE_LIMITED_STATUS;
+  const pingStatus: PingStatus = result.ok ? "success" : noAnswer ? "timeout" : "error";
+  const status: ProjectStatus = result.ok ? "up" : noAnswer ? "sleeping" : "down";
   return {
     log: { project_id: project._id, status: pingStatus, response_time_ms: result.responseTimeMs },
     update: {
