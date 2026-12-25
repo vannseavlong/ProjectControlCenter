@@ -16,8 +16,11 @@ interface SheetsApi {
  * Deletes pings recorded before `cutoff` (ms) and returns how many. New pings are appended, so the
  * old ones are one block at the top: this removes that block in one request, and stops at the first
  * row that is newer or whose time can't be read. The header row always stays.
+ *
+ * It counts rows and then deletes by position, so two overlapping runs could delete newer rows. The
+ * workflow runs one check at a time, and past `deadline` nothing is deleted on an old count.
  */
-export async function deletePingLogsBefore(cutoff: number): Promise<number> {
+export async function deletePingLogsBefore(cutoff: number, deadline: number): Promise<number> {
   const client = getAdapter().getClient();
   const spreadsheetId = getAdminSheetId();
   const [header = [], ...rows] = await client.getAllRows(spreadsheetId, TAB);
@@ -26,7 +29,13 @@ export async function deletePingLogsBefore(cutoff: number): Promise<number> {
 
   const firstKept = rows.findIndex((row) => !(Date.parse(row[timeColumn] ?? "") < cutoff));
   const count = firstKept === -1 ? rows.length : firstKept;
-  if (count === 0) return 0;
+  if (count === 0) {
+    // Otherwise one bad row at the top would stop every clean-up without anyone noticing.
+    if (firstKept === 0 && Number.isNaN(Date.parse(rows[0]![timeColumn] ?? ""))) {
+      throw new Error(`row 2 of ${TAB} has no readable time`);
+    }
+    return 0;
+  }
 
   const api = (client as unknown as { sheets: SheetsApi }).sheets;
   const { data } = await api.spreadsheets.get({ spreadsheetId, fields: "sheets.properties(sheetId,title)" });
@@ -34,6 +43,7 @@ export async function deletePingLogsBefore(cutoff: number): Promise<number> {
   const sheetId = data.sheets?.find((sheet) => sheet.properties?.title === TAB)?.properties?.sheetId;
   if (typeof sheetId !== "number") throw new Error(`Tab ${TAB} not found`);
 
+  if (Date.now() >= deadline) throw new Error("ran out of time before deleting");
   await api.spreadsheets.batchUpdate({
     spreadsheetId,
     requestBody: {

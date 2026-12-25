@@ -15,5 +15,8 @@ The owner asked on 2026-12-26 to clear old ping logs and make the response small
 - [x] Lint, type-check, tests, build pass
 - [ ] Old rows cleared in production
 
+## Known limit
+Deleting a project in the seconds the clean-up runs can remove a few pings of other projects.
+
 ## Risk and rollback
 A page left open during the deploy can't read the new shape until it is reloaded. Revert the commit to restore the old shape.

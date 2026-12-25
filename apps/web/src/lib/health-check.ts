@@ -158,7 +158,10 @@ export async function runHealthCheck(): Promise<HealthCheckOutcome> {
     try {
       report.oldPingsDeleted = await write(
         "ping_logs",
-        deletePingLogsBefore(Date.now() - PING_RETENTION_DAYS * DAY_MS),
+        deletePingLogsBefore(
+          Date.now() - PING_RETENTION_DAYS * DAY_MS,
+          Math.min(deadline, Date.now() + WRITE_TIMEOUT_MS),
+        ),
       );
     } catch (err) {
       report.errors.push(`old pings: ${describeError(err)}`);
