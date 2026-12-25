@@ -38,10 +38,12 @@ export interface PortfolioItem {
   source_label: string | null;
   /** ISO timestamp, set by the server on every save. */
   reviewed_at: string | null;
+  /** ISO timestamp of the last automatic update, set by the server. Not a review by the owner. */
+  auto_updated_at: string | null;
 }
 
-/** The fields a caller may write. `reviewed_at` is server-set. */
-type PortfolioEditable = Omit<PortfolioItem, "slug" | "name" | "reviewed_at">;
+/** The fields a caller may write. The two timestamps are server-set. */
+type PortfolioEditable = Omit<PortfolioItem, "slug" | "name" | "reviewed_at" | "auto_updated_at">;
 
 /** Partial write: a field left out is kept, `null` clears it. `name` is needed for a new slug only. */
 export type PortfolioItemInput = { slug: string; name?: string } & {

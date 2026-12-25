@@ -71,7 +71,7 @@ export const FIELD_LABELS = {
 export type PortfolioField = keyof typeof FIELD_LABELS;
 const FIELDS = Object.keys(FIELD_LABELS) as PortfolioField[];
 /** Set by the server or the sheet. Accepted and ignored, so an exported item can be imported again. */
-const SERVER_FIELDS = new Set(["reviewed_at", "_id", "_created_at", "_updated_at"]);
+const SERVER_FIELDS = new Set(["reviewed_at", "auto_updated_at", "_id", "_created_at", "_updated_at"]);
 
 // ---- Values ------------------------------------------------------------------------------------
 
@@ -107,6 +107,11 @@ function textOrNull(value: unknown): string | null {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
 }
 
+function timestampOrNull(value: unknown): string | null {
+  const moment = typeof value === "string" ? new Date(value) : null;
+  return moment && !Number.isNaN(moment.getTime()) ? moment.toISOString() : null;
+}
+
 /**
  * Cells can be edited by hand. A value that breaks a rule is read as missing, so the page says
  * "Not set" rather than showing a wrong date, an unknown status or an unsafe link.
@@ -116,7 +121,6 @@ export function rowsToItems(rows: PortfolioRow[]): PortfolioItem[] {
   for (const row of rows) {
     const slug = textOrNull(row.slug);
     if (!slug || bySlug.has(slug)) continue;
-    const reviewed = typeof row.reviewed_at === "string" ? new Date(row.reviewed_at) : null;
     bySlug.set(slug, {
       slug,
       name: textOrNull(row.name) ?? slug,
@@ -131,7 +135,8 @@ export function rowsToItems(rows: PortfolioRow[]): PortfolioItem[] {
       owner: textOrNull(row.owner),
       source_url: isSafeLink(row.source_url) ? row.source_url : null,
       source_label: textOrNull(row.source_label),
-      reviewed_at: reviewed && !Number.isNaN(reviewed.getTime()) ? reviewed.toISOString() : null,
+      reviewed_at: timestampOrNull(row.reviewed_at),
+      auto_updated_at: timestampOrNull(row.auto_updated_at),
     });
   }
   return sortByPriority([...bySlug.values()]);
@@ -242,6 +247,30 @@ export function parsePortfolioItems(body: unknown): ParseResult {
   return errors.length > 0 ? { ok: false, errors } : { ok: true, items };
 }
 
+/**
+ * What the daily update may change. Priority, decision, owner and names stay with the owner. A list
+ * of what is allowed, so a field added later is closed to the update until someone adds it here.
+ */
+const AUTO_UPDATE_FIELDS: ReadonlySet<string> = new Set<PortfolioField>([
+  "status",
+  "health",
+  "next_milestone",
+  "milestone_due",
+  "blocker",
+]);
+
+/** The body of the daily update: the import rules, limited to `AUTO_UPDATE_FIELDS`. */
+export function parseAutoUpdate(body: unknown): ParseResult {
+  const parsed = parsePortfolioItems(body);
+  if (!parsed.ok) return parsed;
+  const errors = parsed.items.flatMap(({ slug, ...fields }) =>
+    Object.keys(fields)
+      .filter((field) => !AUTO_UPDATE_FIELDS.has(field))
+      .map((field) => `${slug}: ${field} can only be changed on the Portfolio page`),
+  );
+  return errors.length > 0 ? { ok: false, errors } : parsed;
+}
+
 export interface SavePlan {
   creates: PortfolioItemInput[];
   updates: PortfolioItemInput[];
@@ -342,9 +371,21 @@ export function isMilestoneOverdue(item: PortfolioItem, today: string): boolean 
 }
 
 export function reviewedLabel(item: PortfolioItem, today: string): string {
-  if (!item.reviewed_at) return "Never reviewed";
+  if (!item.reviewed_at) return "Never reviewed by you";
   const days = daysBetween(ownerDate(item.reviewed_at), today);
-  return days <= 0 ? "Reviewed today" : `Reviewed ${daysLabel(days)} ago`;
+  return days <= 0 ? "Reviewed by you today" : `Reviewed by you ${daysLabel(days)} ago`;
+}
+
+/** The update runs daily, so from this age on a run was missed. */
+const AUTO_UPDATE_LATE_DAYS = 2;
+
+/** When the daily update last confirmed this project, or null if it never has. */
+export function autoUpdateLabel(item: PortfolioItem, today: string): string | null {
+  if (!item.auto_updated_at) return null;
+  const days = daysBetween(ownerDate(item.auto_updated_at), today);
+  if (days <= 0) return "Updated automatically today";
+  const label = `Updated automatically ${daysLabel(days)} ago`;
+  return days >= AUTO_UPDATE_LATE_DAYS ? `${label}, may be out of date` : label;
 }
 
 function attentionFor(item: PortfolioItem, today: string): AttentionItem[] {

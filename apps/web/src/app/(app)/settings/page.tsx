@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { Badge, Button, Card, Input, Label, Skeleton } from "@pcc/ui";
 import type { SaveSettingInput } from "@/lib/api-client";
+import { PortfolioKeyCard } from "@/components/PortfolioKeyCard";
 import { WidgetAccessCard } from "@/components/WidgetAccessCard";
 import { useSaveSettings, useSettings } from "@/hooks/useSettings";
 
@@ -105,6 +106,8 @@ export default function SettingsPage() {
       </Card>
 
       <WidgetAccessCard />
+
+      <PortfolioKeyCard />
 
       <Card className="space-y-3">
         <h2 className="text-sm font-semibold text-foreground">Sheet-DB</h2>

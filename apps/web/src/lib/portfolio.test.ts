@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { PortfolioItem, PortfolioRow } from "@pcc/types";
 import {
   MAX_ITEMS,
+  autoUpdateLabel,
   daysBetween,
   displayValue,
   formatDate,
@@ -34,6 +35,7 @@ function item(overrides: Partial<PortfolioItem> = {}): PortfolioItem {
     source_url: null,
     source_label: null,
     reviewed_at: "2027-03-14T03:00:00.000Z",
+    auto_updated_at: null,
     ...overrides,
   };
 }
@@ -147,6 +149,7 @@ describe("rowsToItems", () => {
         milestone_due: "3/15/2027",
         source_url: "javascript:alert(1)",
         reviewed_at: "soon",
+        auto_updated_at: "later",
       }),
     ]);
     expect(read).toEqual({
@@ -164,6 +167,7 @@ describe("rowsToItems", () => {
       source_url: null,
       source_label: null,
       reviewed_at: null,
+      auto_updated_at: null,
     });
   });
 
@@ -198,9 +202,17 @@ describe("dates", () => {
   });
 
   it("labels the last review", () => {
-    expect(reviewedLabel(item({ reviewed_at: null }), TODAY)).toBe("Never reviewed");
-    expect(reviewedLabel(item({ reviewed_at: "2027-03-14T17:00:00Z" }), TODAY)).toBe("Reviewed today");
-    expect(reviewedLabel(item({ reviewed_at: "2027-03-14T16:59:00Z" }), TODAY)).toBe("Reviewed 1 day ago");
+    expect(reviewedLabel(item({ reviewed_at: null }), TODAY)).toBe("Never reviewed by you");
+    expect(reviewedLabel(item({ reviewed_at: "2027-03-14T17:00:00Z" }), TODAY)).toBe("Reviewed by you today");
+    expect(reviewedLabel(item({ reviewed_at: "2027-03-14T16:59:00Z" }), TODAY)).toBe("Reviewed by you 1 day ago");
+  });
+
+  it("labels the last automatic update, and says when a daily run was missed", () => {
+    const label = (auto_updated_at: string | null) => autoUpdateLabel(item({ auto_updated_at }), TODAY);
+    expect(label(null)).toBeNull();
+    expect(label("2027-03-14T17:00:00Z")).toBe("Updated automatically today");
+    expect(label("2027-03-14T16:59:00Z")).toBe("Updated automatically 1 day ago");
+    expect(label("2027-03-12T17:00:00Z")).toBe("Updated automatically 2 days ago, may be out of date");
   });
 });
 

@@ -1,6 +1,6 @@
 import { apiError, apiOk, withApiErrorHandling } from "@/lib/api-response";
 import { buildWidgetSummary } from "@/lib/widget/summary";
-import { verifyWidgetRequest } from "@/lib/widget/token";
+import { widgetToken } from "@/lib/widget/token";
 
 const DEFAULT_LIMIT = 12;
 const MAX_LIMIT = 30;
@@ -11,7 +11,7 @@ const MAX_LIMIT = 30;
  */
 export async function GET(request: Request) {
   return withApiErrorHandling(async () => {
-    if (!(await verifyWidgetRequest(request))) {
+    if (!(await widgetToken.verify(request))) {
       return apiError(401, "Unauthorized");
     }
 

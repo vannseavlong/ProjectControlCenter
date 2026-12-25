@@ -1,6 +1,6 @@
 import { apiError, apiOk, withApiErrorHandling } from "@/lib/api-response";
 import { wakeAllBackends } from "@/lib/wake-all";
-import { verifyWidgetRequest } from "@/lib/widget/token";
+import { widgetToken } from "@/lib/widget/token";
 
 export const maxDuration = 60;
 
@@ -15,7 +15,7 @@ let lastWakeAt = 0;
  */
 export async function POST(request: Request) {
   return withApiErrorHandling(async () => {
-    if (!(await verifyWidgetRequest(request))) {
+    if (!(await widgetToken.verify(request))) {
       return apiError(401, "Unauthorized");
     }
     const now = Date.now();

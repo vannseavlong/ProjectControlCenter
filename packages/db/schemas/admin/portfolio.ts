@@ -22,5 +22,7 @@ export default defineTable({
     source_url: string(),
     source_label: string(),
     reviewed_at: date(),
+    // Set only by the daily update. Kept apart from reviewed_at, which is the owner's own review.
+    auto_updated_at: date(),
   },
 });
