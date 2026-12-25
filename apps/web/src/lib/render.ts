@@ -64,6 +64,13 @@ async function fetchOnce(url: string, timeoutMs: number): Promise<FetchResult> {
   }
 }
 
+/**
+ * Render answers 429 (`x-render-routing: hibernate-rate-limited`) when a sleeping free service gets
+ * more wake-up requests than it allows, and its edge can do the same. The service itself never saw
+ * the request, so this says nothing about whether it works.
+ */
+export const RATE_LIMITED_STATUS = 429;
+
 /** Dedicated health-route paths to try, in order, before falling back to the bare `baseUrl`. */
 const HEALTH_PATHS = ["/health", "/api/health"];
 
@@ -81,19 +88,21 @@ const ROUTE_MISSING_STATUSES = new Set([404, 405, 410]);
  * service is down, since a service can be genuinely up and serving traffic without a dedicated
  * health route. Skip further attempts on a timeout, though: that already means the service is
  * slow/asleep, and retrying the same cold service against a different path would just double the
- * wait without telling us anything new.
+ * wait without telling us anything new. Skip them on a 429 too: more requests only prolong it.
  */
 export async function pingHealth(baseUrl: string, timeoutMs = 10_000): Promise<PingResult> {
   let last: FetchResult | null = null;
   // Only a "this route doesn't exist" answer counts as evidence of a missing health endpoint. A
-  // 5xx/502/503 (Render's proxy while a service wakes or redeploys), 429, or a network error says
+  // 5xx/502/503 (Render's proxy while a service wakes or redeploys) or a network error says
   // nothing about the route, so those leave `has_health_endpoint` untouched instead of flipping it
   // to false.
   let allRouteMissing = true;
   for (const path of HEALTH_PATHS) {
     const result = await fetchOnce(new URL(path, baseUrl).toString(), timeoutMs);
     if (result.ok) return { ...result, healthEndpointDetected: true };
-    if (result.timedOut) return { ...result, healthEndpointDetected: null };
+    if (result.timedOut || result.statusCode === RATE_LIMITED_STATUS) {
+      return { ...result, healthEndpointDetected: null };
+    }
     if (!result.statusCode || !ROUTE_MISSING_STATUSES.has(result.statusCode)) allRouteMissing = false;
     last = result;
   }
@@ -113,6 +122,9 @@ export interface WakeOptions {
   requestTimeoutMs?: number;
 }
 
+/** After a 429, polling every few seconds would keep the limit in place. */
+const RATE_LIMITED_INTERVAL_MS = 15_000;
+
 /** Polls a sleeping Render free-tier service until it returns 200 or the overall time budget runs out. */
 export async function wakeService(baseUrl: string, options: WakeOptions = {}): Promise<WakeResult> {
   const totalBudgetMs = options.totalBudgetMs ?? 45_000;
@@ -131,7 +143,8 @@ export async function wakeService(baseUrl: string, options: WakeOptions = {}): P
     }
     const remaining = deadline - Date.now();
     if (remaining <= 0) break;
-    await new Promise((resolve) => setTimeout(resolve, Math.min(intervalMs, remaining)));
+    const waitMs = last.statusCode === RATE_LIMITED_STATUS ? Math.max(intervalMs, RATE_LIMITED_INTERVAL_MS) : intervalMs;
+    await new Promise((resolve) => setTimeout(resolve, Math.min(waitMs, remaining)));
   }
 
   return { ...last, attempts };

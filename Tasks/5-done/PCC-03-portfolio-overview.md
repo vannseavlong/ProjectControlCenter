@@ -23,7 +23,7 @@ Money, growth numbers, hours, history, any portfolio data in this public reposit
 - [x] Route tests for missing tab, partial update, bad input, unsafe link (`javascript:`)
 - [x] All page states checked in a browser with a fake API: setup, empty, filled, error, 360px width
 - [x] Lint, type-check, tests, build pass
-- [ ] Owner pressed "Create portfolio tab" in production
+- [x] Owner pressed "Create portfolio tab" in production
 
 ## Risk and rollback
 Revert the commit. The extra tab is harmless and can be deleted by hand.
