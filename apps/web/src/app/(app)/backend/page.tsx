@@ -25,7 +25,7 @@ import {
   TableRow,
   UptimeHistory,
 } from "@pcc/ui";
-import type { PingLog, Project } from "@pcc/types";
+import type { PingEntry, Project } from "@pcc/types";
 import { useDeleteProject, usePauseProject, useProjects } from "@/hooks/useProjects";
 import { usePageSize } from "@/hooks/usePageSize";
 import { usePingLogs } from "@/hooks/usePingLogs";
@@ -53,7 +53,7 @@ function useNow(): number {
 }
 
 /** Ping logs for one project, chronological (oldest first) — feeds both the row sparkline and the history section below. */
-function projectPingLogsAscending(pingLogs: PingLog[] | undefined, projectId: string): PingLog[] {
+function projectPingLogsAscending(pingLogs: PingEntry[] | undefined, projectId: string): PingEntry[] {
   return (pingLogs ?? [])
     .filter((log) => log.project_id === projectId)
     .slice()

@@ -2,7 +2,6 @@ import type {
   Agent,
   AgentStatus,
   Command,
-  PingLog,
   PortfolioItemInput,
   PortfolioResponse,
   Project,
@@ -10,6 +9,7 @@ import type {
   ProjectType,
 } from "@pcc/types";
 import type { AccessTokenStatus } from "@/lib/access-token";
+import { unpackPings, type PackedPings } from "@/lib/ping-wire";
 import type { PingResult, WakeResult } from "@/lib/render";
 import type { VercelDeploymentStatus } from "@/lib/vercel";
 import type { ReachabilityResult } from "@/lib/reachability";
@@ -187,7 +187,7 @@ export const api = {
     get: (id: string) => fetchJson<{ command: Command }>(`/api/commands/${id}`),
   },
   pingLogs: {
-    list: () => fetchJson<{ pingLogs: PingLog[] }>("/api/ping-logs").then((r) => r.pingLogs),
+    list: () => fetchJson<PackedPings>("/api/ping-logs").then(unpackPings),
   },
   portfolio: {
     get: () => fetchJson<PortfolioResponse>("/api/portfolio"),

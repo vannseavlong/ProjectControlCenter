@@ -1,7 +1,7 @@
 export type { WithTimestamps } from "./common";
 export type { Project, ProjectType, ProjectPlatform, ProjectStatus } from "./project";
 export type { Agent, AgentStatus } from "./agent";
-export type { PingLog, PingStatus } from "./ping-log";
+export type { PingEntry, PingLog, PingStatus } from "./ping-log";
 export type { Command, CommandStatus } from "./command";
 export type { SettingRow } from "./setting";
 export type { SeoSegmentKey, SeoCheckStatus, SeoCheckResult, SeoSegmentScores } from "./seo";
