@@ -165,6 +165,9 @@ db package's" variables.
 wake-up with a 429. Usual for a free Render service, but it can also be broken. `down`: answered with an error or refused. `unknown`: never checked, or the last check is older than
 12 hours (`STALE_AFTER_HOURS` in `lib/freshness.ts`). When a ping is newer than the stored status, the ping wins.
 
+**Old pings.** After its other work, the scheduled check deletes pings older than 30 days (`PING_RETENTION_DAYS` in
+`lib/ping-stats.ts`) from the sheet. The screens use the last 14 days.
+
 **Paused backends.** The owner can pause a backend (`projects.paused`). "Wake all", the widget's wake and the
 scheduled check never call it, it shows as "paused", and it is left out of the dashboard counts, warnings and
 widgets. Resume it to bring it back. The first pause adds the `paused` column to the sheet. Editing a paused
