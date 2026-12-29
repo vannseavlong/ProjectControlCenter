@@ -22,6 +22,7 @@ import {
 } from "@pcc/ui";
 import { useProjects } from "@/hooks/useProjects";
 import { useCreateAgent } from "@/hooks/useAgents";
+import { AgentPlacementFields } from "@/components/AgentPlacementFields";
 import { VoiceSelect } from "@/components/VoiceSelect";
 
 export function CreateAgentDialog() {
@@ -30,6 +31,8 @@ export function CreateAgentDialog() {
   const [projectId, setProjectId] = useState("");
   const [localPath, setLocalPath] = useState("");
   const [brief, setBrief] = useState("");
+  const [deviceId, setDeviceId] = useState("");
+  const [fullAccess, setFullAccess] = useState(false);
   const [voiceUri, setVoiceUri] = useState<string | undefined>(undefined);
   const [voiceName, setVoiceName] = useState<string | undefined>(undefined);
   const { data: projects } = useProjects();
@@ -40,6 +43,8 @@ export function CreateAgentDialog() {
     setProjectId("");
     setLocalPath("");
     setBrief("");
+    setDeviceId("");
+    setFullAccess(false);
     setVoiceUri(undefined);
     setVoiceName(undefined);
   }
@@ -51,6 +56,8 @@ export function CreateAgentDialog() {
       assigned_project_id: projectId,
       local_project_path: localPath,
       brief: brief || undefined,
+      device_id: deviceId || undefined,
+      full_access: fullAccess || undefined,
       voice_uri: voiceUri,
       voice_name: voiceName,
     });
@@ -107,6 +114,13 @@ export function CreateAgentDialog() {
               <Label htmlFor="brief">Brief</Label>
               <Textarea id="brief" placeholder="What should this agent focus on?" value={brief} onChange={(e) => setBrief(e.target.value)} />
             </div>
+            <AgentPlacementFields
+              idPrefix="agent"
+              deviceId={deviceId}
+              onDeviceChange={setDeviceId}
+              fullAccess={fullAccess}
+              onFullAccessChange={setFullAccess}
+            />
             <div className="space-y-1.5">
               <Label>Voice (optional)</Label>
               <VoiceSelect

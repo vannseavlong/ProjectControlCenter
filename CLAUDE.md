@@ -96,6 +96,8 @@ These were deliberate design constraints from scaffolding, not incidental:
 - **`apps/web`** is the only place that composes `db` + `ui` + `types`. It should never contain
   schema definitions or reusable components that belong in a package — app-specific chrome
   (`NavBar`, route-aware bits) stays in `apps/web/src/components`, not `packages/ui`.
+- **One writer per sheet row.** lsdb reads a row and writes the whole row back, so two writers lose edits and a
+  "claim" is not atomic. Only a computer's own bridge writes its `devices` row, and the bridge never writes `agents`.
 - **`apps/agent-bridge`** depends on `packages/db` and `packages/types` only — never on
   `apps/web`.
 
@@ -121,7 +123,7 @@ packages on whichever config actually matches what they ship.
 ### Data layer (longcelot-sheet-db)
 
 Single-user tool — one `admin` actor pointed at one Google Sheet (`ADMIN_SHEET_ID`), no
-multi-tenant actor setup. Six tables defined in `packages/db/schemas/admin/`: `projects`,
+multi-tenant actor setup. Seven tables defined in `packages/db/schemas/admin/`: `devices`, `projects`,
 `agents`, `ping_logs`, `command_queue`, `portfolio` (created from the `/portfolio` page), `settings` (key/value, `secret` boolean — Render/Vercel
 tokens etc., read/write via `/api/settings`; secrets are never echoed back once saved, see
 `apps/web/src/app/api/settings/route.ts`). `packages/db/lsdb.config.ts` and the two

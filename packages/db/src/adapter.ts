@@ -5,6 +5,7 @@ import pingLogsSchema from "../schemas/admin/ping_logs";
 import commandQueueSchema from "../schemas/admin/command_queue";
 import settingsSchema from "../schemas/admin/settings";
 import portfolioSchema from "../schemas/admin/portfolio";
+import devicesSchema from "../schemas/admin/devices";
 
 let adapter: SheetAdapter | undefined;
 
@@ -38,6 +39,7 @@ function buildAdapter(): SheetAdapter {
     commandQueueSchema,
     settingsSchema,
     portfolioSchema,
+    devicesSchema,
   ]);
 
   return instance;

@@ -3,10 +3,13 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowLeft, Mic, Pencil } from "lucide-react";
-import { Avatar, AvatarFallback, Badge, Button, Card, EmptyState, Skeleton } from "@pcc/ui";
+import { Avatar, AvatarFallback, Badge, Button, Card, EmptyState, Skeleton, StatusDot } from "@pcc/ui";
 import type { AgentStatus } from "@pcc/types";
 import { useAgents } from "@/hooks/useAgents";
+import { useDevices } from "@/hooks/useDevices";
+import { useNow } from "@/hooks/useNow";
 import { useProjects } from "@/hooks/useProjects";
+import { agentWorkState, lastActive } from "@/lib/devices";
 import { formatRelativeTime } from "@/lib/format";
 import { EditAgentDialog } from "@/components/EditAgentDialog";
 
@@ -24,8 +27,11 @@ export default function AgentDetailPage() {
   const params = useParams<{ id: string }>();
   const { data: agents, isLoading } = useAgents();
   const { data: projects } = useProjects();
+  const { data: devices } = useDevices();
+  const now = useNow();
 
   const agent = agents?.find((a) => a._id === params.id);
+  const work = agent ? agentWorkState(agent, devices, now) : null;
   const project = projects?.find((p) => p._id === agent?.assigned_project_id);
 
   return (
@@ -54,6 +60,7 @@ export default function AgentDetailPage() {
               <div>
                 <h1 className="text-xl font-semibold">{agent.agent_name}</h1>
                 <p className="text-sm text-muted-foreground">{project?.project_name ?? "Unknown project"}</p>
+                {work ? <StatusDot tone={work.tone} label={work.label} className="mt-1" /> : null}
               </div>
             </div>
             <div className="flex items-center gap-3">
@@ -86,7 +93,7 @@ export default function AgentDetailPage() {
             </Card>
             <Card className="space-y-1">
               <h2 className="text-xs uppercase tracking-wide text-muted-foreground">Last active</h2>
-              <p className="font-mono text-sm">{formatRelativeTime(agent.last_active)}</p>
+              <p className="font-mono text-sm">{formatRelativeTime(lastActive(agent, devices), now)}</p>
             </Card>
           </div>
 

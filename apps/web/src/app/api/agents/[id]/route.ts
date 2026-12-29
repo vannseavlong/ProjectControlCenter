@@ -1,5 +1,6 @@
-import { agentsTable, projectsTable } from "@pcc/db";
+import { addMissingAgentColumns, agentsTable, projectsTable } from "@pcc/db";
 import type { AgentStatus } from "@pcc/types";
+import { checkDeviceChange, prepareAgentDelete } from "@/lib/device-store";
 import { apiError, apiOk, withApiErrorHandling } from "@/lib/api-response";
 
 const AGENT_STATUSES: AgentStatus[] = ["active", "paused", "fired"];
@@ -83,10 +84,31 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       }
     }
 
+    if ("full_access" in body) {
+      if (typeof body.full_access !== "boolean") {
+        return apiError(400, "full_access must be true or false");
+      }
+      data.full_access = body.full_access;
+    }
+
+    // Last check, because it can close an unfinished command: everything else must be valid by now.
+    if ("device_id" in body) {
+      const { device_id } = body;
+      if (typeof device_id !== "string") {
+        return apiError(400, "device_id must be a string");
+      }
+      if (device_id !== existing.device_id) {
+        const problem = await checkDeviceChange(existing, device_id);
+        if (problem) return apiError(problem.status, problem.message);
+      }
+      data.device_id = device_id;
+    }
+
     if (Object.keys(data).length === 0) {
       return apiError(400, "No editable fields present in request body");
     }
 
+    if ("device_id" in data || "full_access" in data) await addMissingAgentColumns();
     await agentsTable().update({ where: { _id: id }, data });
 
     const agent = await agentsTable().findOne({ where: { _id: id } });
@@ -102,6 +124,8 @@ export async function DELETE(_request: Request, context: { params: Promise<{ id:
       return apiError(404, `No agent with id ${id}`);
     }
 
+    const problem = await prepareAgentDelete(existing);
+    if (problem) return apiError(problem.status, problem.message);
     await agentsTable().delete({ where: { _id: id } });
     return apiOk({ deleted: true, id });
   });

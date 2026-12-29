@@ -32,6 +32,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       );
     }
 
+    if (!agent.device_id) {
+      return apiError(409, "This agent has no computer yet. Edit the agent and choose the one with its project.");
+    }
+
     const command = await commandQueueTable().create({ agent_id: id, instruction: message });
     return apiOk({ command_id: command._id, status: command.status });
   });

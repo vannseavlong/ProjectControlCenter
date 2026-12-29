@@ -15,11 +15,15 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  StatusDot,
 } from "@pcc/ui";
 import type { Agent } from "@pcc/types";
 import { useAgents } from "@/hooks/useAgents";
+import { useDevices } from "@/hooks/useDevices";
+import { useNow } from "@/hooks/useNow";
 import { useCommandPoll } from "@/hooks/useCommandPoll";
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
+import { agentWorkState } from "@/lib/devices";
 import { api } from "@/lib/api-client";
 import { playSynthesizedSpeech } from "@/lib/tts-client";
 
@@ -73,6 +77,9 @@ function VoiceConsole() {
   });
   const { poll, cancel } = useCommandPoll();
   const selectedAgent = agents?.find((a) => a._id === agentId);
+  const { data: devices } = useDevices();
+  const now = useNow();
+  const work = selectedAgent ? agentWorkState(selectedAgent, devices, now) : null;
 
   // If the user switches agents mid-poll (or navigates away), don't let a stale reply land in
   // what's now a different agent's transcript.
@@ -141,6 +148,7 @@ function VoiceConsole() {
               ))}
             </SelectContent>
           </Select>
+          {work ? <StatusDot tone={work.tone} label={work.label} /> : null}
         </div>
         {!supported ? <Badge variant="outline">Mic not supported in this browser</Badge> : null}
       </Card>

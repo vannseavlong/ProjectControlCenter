@@ -1,6 +1,7 @@
 export type { WithTimestamps } from "./common";
 export type { Project, ProjectType, ProjectPlatform, ProjectStatus } from "./project";
 export type { Agent, AgentStatus } from "./agent";
+export type { AgentActivity, AgentRunState, Device } from "./device";
 export type { PingEntry, PingLog, PingStatus } from "./ping-log";
 export type { Command, CommandStatus } from "./command";
 export type { SettingRow } from "./setting";

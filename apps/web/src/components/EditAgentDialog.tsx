@@ -20,6 +20,7 @@ import {
   Textarea,
 } from "@pcc/ui";
 import type { Agent } from "@pcc/types";
+import { AgentPlacementFields } from "@/components/AgentPlacementFields";
 import { useProjects } from "@/hooks/useProjects";
 import { useUpdateAgent } from "@/hooks/useAgents";
 
@@ -39,6 +40,8 @@ export function EditAgentDialog({ trigger, agent }: EditAgentDialogProps) {
   const [projectId, setProjectId] = useState(agent.assigned_project_id);
   const [localPath, setLocalPath] = useState(agent.local_project_path);
   const [brief, setBrief] = useState(agent.brief ?? "");
+  const [deviceId, setDeviceId] = useState(agent.device_id ?? "");
+  const [fullAccess, setFullAccess] = useState(agent.full_access === true);
   const { data: projects } = useProjects();
   const updateAgent = useUpdateAgent();
 
@@ -48,6 +51,8 @@ export function EditAgentDialog({ trigger, agent }: EditAgentDialogProps) {
       setProjectId(agent.assigned_project_id);
       setLocalPath(agent.local_project_path);
       setBrief(agent.brief ?? "");
+      setDeviceId(agent.device_id ?? "");
+      setFullAccess(agent.full_access === true);
     }
     setOpen(next);
   }
@@ -60,6 +65,9 @@ export function EditAgentDialog({ trigger, agent }: EditAgentDialogProps) {
       assigned_project_id: projectId,
       local_project_path: localPath,
       brief,
+      // Only what changed: each of these costs extra sheet calls.
+      device_id: deviceId && deviceId !== agent.device_id ? deviceId : undefined,
+      full_access: fullAccess !== (agent.full_access === true) ? fullAccess : undefined,
     });
     setOpen(false);
   }
@@ -71,7 +79,7 @@ export function EditAgentDialog({ trigger, agent }: EditAgentDialogProps) {
         <form onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle>{`Edit ${agent.agent_name}`}</DialogTitle>
-            <DialogDescription>Update this agent&apos;s name, project assignment, local path, or brief.</DialogDescription>
+            <DialogDescription>Change this agent&apos;s name, project, folder, brief, computer or access.</DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-4">
@@ -113,6 +121,13 @@ export function EditAgentDialog({ trigger, agent }: EditAgentDialogProps) {
                 onChange={(e) => setBrief(e.target.value)}
               />
             </div>
+            <AgentPlacementFields
+              idPrefix="edit_agent"
+              deviceId={deviceId}
+              onDeviceChange={setDeviceId}
+              fullAccess={fullAccess}
+              onFullAccessChange={setFullAccess}
+            />
           </div>
 
           <DialogFooter>

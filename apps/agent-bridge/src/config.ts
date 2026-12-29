@@ -1,3 +1,6 @@
+import { homedir, hostname } from "node:os";
+import { join } from "node:path";
+
 function envInt(name: string, fallback: number): number {
   const raw = process.env[name];
   if (!raw) return fallback;
@@ -15,8 +18,8 @@ function envInt(name: string, fallback: number): number {
 export const config = {
   /** How often to poll command_queue for pending rows. Sheets caps reads at 60/min/user (plan
    * §11); lsdb's built-in 2s read cache absorbs bursts, so this just needs to stay comfortably
-   * below that quota on its own — 10s gives ~6 poll cycles/min, well under the limit even with
-   * the heartbeat write folded into the same cycle. */
+   * below that quota on its own — 10s is 6 reads/min while idle, plus
+   * 2 heartbeats. Every bridge and the portal share the limit. */
   pollIntervalMs: envInt("AGENT_BRIDGE_POLL_INTERVAL_MS", 10_000),
   /** Max wall-clock time to let one `claude -p` invocation run before it's killed and the command
    * is marked failed. 10 minutes is generous for a single instruction; a real task that needs
@@ -27,4 +30,15 @@ export const config = {
   maxResultLength: envInt("AGENT_BRIDGE_MAX_RESULT_LENGTH", 40_000),
   /** Override only if `claude` isn't on PATH under its usual name — not expected day-to-day. */
   claudeBin: process.env.AGENT_BRIDGE_CLAUDE_BIN ?? "claude",
+  /** Wait between SIGINT, SIGTERM and SIGKILL when a run passes its time limit. */
+  killGraceMs: envInt("AGENT_BRIDGE_KILL_GRACE_MS", 10_000),
+  /** How long to wait for output after the CLI has exited. A program it left behind can hold it open. */
+  outputGraceMs: envInt("AGENT_BRIDGE_OUTPUT_GRACE_MS", 2_000),
+  sheetTimeoutMs: envInt("AGENT_BRIDGE_SHEET_TIMEOUT_MS", 30_000),
+  /** The portal shows this computer as offline after three missed updates, see `lib/devices.ts` in apps/web. */
+  heartbeatMs: 30_000,
+  /** Name shown in the portal. */
+  deviceName: process.env.AGENT_BRIDGE_DEVICE_NAME || hostname().replace(/\.local$/, ""),
+  /** This computer's id and sessions. In the home folder, so copying the repo doesn't copy the identity. */
+  stateDir: process.env.AGENT_BRIDGE_STATE_DIR || join(homedir(), ".pcc"),
 };

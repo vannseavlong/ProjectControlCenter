@@ -1,5 +1,8 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { promisify } from "node:util";
 import { config } from "./config";
+import { forgetRun, rememberRun } from "./leftover";
 import { logger } from "./logger";
 
 export interface ClaudeRunResult {
@@ -7,206 +10,195 @@ export interface ClaudeRunResult {
   text: string;
   timedOut: boolean;
   exitCode: number | null;
-  /** The CLI's `session_id` for this turn, when one was returned — undefined if the process never
-   * produced a JSON result at all (launch failure, timeout). Persisted by execute.ts as the
-   * agent's `claude_session_id` so the *next* command for this agent can `--resume` from here. */
-  sessionId: string | undefined;
-  /** `total_cost_usd` from the CLI's JSON result, when present — logged for cost visibility. */
+  /** Actions Claude wanted to take but may not without approval, such as "Bash: git push". */
+  blocked: string[];
+  /** `total_cost_usd` from the CLI's JSON result. For a resumed session it covers the whole session. */
   totalCostUsd: number | undefined;
+}
+
+export interface ClaudeRunOptions {
+  cwd: string;
+  prompt: string;
+  resumeSessionId?: string;
+  fullAccess: boolean;
+  /** Called before each launch, so the session is known even if the run never finishes. */
+  onSession: (sessionId: string) => void;
 }
 
 interface ClaudePrintResult {
   result?: unknown;
   is_error?: unknown;
-  session_id?: unknown;
   total_cost_usd?: unknown;
+  permission_denials?: unknown;
 }
 
-/** Internal shape used while a single spawn is in flight — `invalidSession` never escapes
- * `runClaudeCommand`, it's just how `spawnClaude` reports "this --resume ID doesn't exist" up to
- * the retry logic above it. */
-interface SpawnOutcome extends ClaudeRunResult {
-  invalidSession: boolean;
+let running: ChildProcess | null = null;
+
+/** Older versions lack the flag that blocks instead of asking. Without it no agent may start. */
+export async function verifyClaudeCli(): Promise<void> {
+  const { stdout } = await promisify(execFile)(config.claudeBin, ["--help"], { maxBuffer: 10 * 1024 * 1024 });
+  if (!stdout.includes("--permission-prompts")) {
+    throw new Error("this Claude Code version is too old, run `claude update`");
+  }
 }
 
 /**
- * `claude -p "<prompt>" --output-format json --permission-mode bypassPermissions [--resume <id>]`
- * in `cwd`. Confirmed live against the actual CLI (2.1.211) in this environment before writing
- * this:
- * - `--output-format json` returns one JSON object on stdout with a `result` string, an
- *   `is_error` boolean, a `session_id` (UUID) string, and a `total_cost_usd` number; exit code is
- *   0 for a completed turn (even ones the model itself flags `is_error: true` for, e.g. hitting a
- *   limit) and non-zero for CLI-level failures (bad args, empty prompt, etc).
- * - `--resume <id>` (confirmed as `-r, --resume [value]` in `claude --help`) against a session ID
- *   that actually exists correctly continues that conversation: `session_id` in the result stays
- *   the same, and the model has full context from the earlier turn (verified live — asked it to
- *   recall a value from the prior message via a `--resume` call, it did, and cache-read token
- *   counts confirmed the prior context was reused rather than re-derived).
- * - `--resume <id>` against an ID that doesn't exist (expired/deleted/never existed) exits with
- *   code 1, writes a plain-text `No conversation found with session ID: <id>` to stderr, and
- *   produces *no* stdout at all — not even the usual JSON envelope. This is a CLI-level launch
- *   failure before any turn runs, so there's nothing to parse as JSON; `isInvalidSessionError()`
- *   below detects this by exit code + stderr text and triggers the one-shot fresh-session
- *   fallback rather than failing the whole command.
- *
- * `--permission-mode bypassPermissions` (not `--dangerously-skip-permissions`) is the deliberate
- * choice: this daemon runs fully unattended, so there is no one present to answer a permission
- * prompt — every command sent to an agent is executed with full tool access in that agent's
- * `local_project_path`, no per-tool confirmation. That's the whole point of assigning a project
- * to an "active" agent in this system; see the README's Security note.
+ * Runs one `claude -p` turn. Checked against the real CLI, 2.1.358:
+ * - `--session-id` sets the id of a new session, `--resume` keeps the id of an old one.
+ * - `--permission-prompts none` blocks what would need approval and lists it in `permission_denials`.
+ * - SIGINT ends the turn and still leaves a session that can be resumed.
+ * - `--resume` with an unknown id exits non-zero with "No conversation found" and no JSON.
  */
-export async function runClaudeCommand(
-  cwd: string,
-  prompt: string,
-  resumeSessionId?: string,
-): Promise<ClaudeRunResult> {
+export async function runClaudeCommand(options: ClaudeRunOptions): Promise<ClaudeRunResult> {
+  const { resumeSessionId, onSession } = options;
   if (resumeSessionId) {
-    const resumed = await spawnClaude(cwd, prompt, resumeSessionId);
-    if (!resumed.invalidSession) {
-      return stripInvalidSessionFlag(resumed);
-    }
-    logger.warn("stored claude_session_id is stale or invalid, falling back to a fresh session", {
-      cwd,
-      stale_session_id: resumeSessionId,
-    });
-    return stripInvalidSessionFlag(await spawnClaude(cwd, prompt, undefined));
+    const { sessionMissing, ...result } = await spawnClaude(options, ["--resume", resumeSessionId]);
+    if (!sessionMissing) return result;
+    logger.warn("stored session no longer exists, starting a new one", { stale_session_id: resumeSessionId });
   }
 
-  return stripInvalidSessionFlag(await spawnClaude(cwd, prompt, undefined));
-}
-
-/** `invalidSession` is `spawnClaude`'s internal signal to the retry logic above — never meant to
- * be part of the public `ClaudeRunResult` shape callers (execute.ts, logs) see. */
-function stripInvalidSessionFlag(outcome: SpawnOutcome): ClaudeRunResult {
-  const { invalidSession: _invalidSession, ...result } = outcome;
-  void _invalidSession;
+  const sessionId = randomUUID();
+  onSession(sessionId);
+  const { sessionMissing: _unused, ...result } = await spawnClaude(options, ["--session-id", sessionId]);
+  void _unused;
   return result;
 }
 
+/** For a forced exit: the run is in its own process group and would otherwise go on unsupervised. */
+export function killRunning(): void {
+  if (running) signalGroup(running, "SIGKILL");
+}
+
+/** A sleeping Mac freezes the run until its time limit. This stops idle sleep, not closing the lid. */
+function keepAwake(child: ChildProcess): void {
+  if (process.platform !== "darwin" || child.pid === undefined) return;
+  // -w ends it together with the run.
+  const caffeinate = spawn("/usr/bin/caffeinate", ["-i", "-w", String(child.pid)], { stdio: "ignore" });
+  caffeinate.on("error", (err) => logger.warn("could not keep the computer awake", { error: err.message }));
+}
+
+function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
+  if (child.pid === undefined) return;
+  try {
+    if (process.platform === "win32") child.kill(signal);
+    else process.kill(-child.pid, signal);
+  } catch {
+    // Already gone.
+  }
+}
+
 function spawnClaude(
-  cwd: string,
-  prompt: string,
-  resumeSessionId: string | undefined,
-): Promise<SpawnOutcome> {
+  { cwd, prompt, fullAccess }: ClaudeRunOptions,
+  sessionArgs: string[],
+): Promise<ClaudeRunResult & { sessionMissing: boolean }> {
   return new Promise((resolve) => {
     let stdout = "";
     let stderr = "";
     let timedOut = false;
+    const permissionArgs = fullAccess
+      ? ["--permission-mode", "bypassPermissions"]
+      : ["--permission-mode", "acceptEdits", "--permission-prompts", "none"];
+
+    const child = spawn(
+      config.claudeBin,
+      ["-p", prompt, "--output-format", "json", ...permissionArgs, ...sessionArgs],
+      // Own process group, so Ctrl-C in the bridge's terminal doesn't also cut off the agent.
+      { cwd, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" },
+    );
+    running = child;
+    if (child.pid !== undefined) rememberRun(child.pid);
+    keepAwake(child);
+
+    // SIGINT first: it ends the turn properly. The others are for a process that doesn't react.
+    const timers = (["SIGINT", "SIGTERM", "SIGKILL"] as const).map((signal, step) =>
+      setTimeout(() => {
+        timedOut = true;
+        if (signal === "SIGKILL") signalGroup(child, signal);
+        else child.kill(signal);
+      }, config.commandTimeoutMs + step * config.killGraceMs),
+    );
+
+    child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString("utf8")));
+    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString("utf8")));
+
     let settled = false;
-
-    const args = ["-p", prompt, "--output-format", "json", "--permission-mode", "bypassPermissions"];
-    if (resumeSessionId) {
-      args.push("--resume", resumeSessionId);
-    }
-
-    const child = spawn(config.claudeBin, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
-
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill("SIGTERM");
-    }, config.commandTimeoutMs);
-
-    child.stdout.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
-    });
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString("utf8");
-    });
+    let outputTimer: NodeJS.Timeout | undefined;
+    const settle = (result: ReturnType<typeof parseOutput>, exitCode: number | null, sessionMissing = false) => {
+      if (settled) return;
+      settled = true;
+      timers.forEach(clearTimeout);
+      clearTimeout(outputTimer);
+      child.stdout.destroy();
+      child.stderr.destroy();
+      running = null;
+      forgetRun();
+      resolve({ ...result, timedOut, exitCode, sessionMissing });
+    };
 
     child.on("error", (err) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve({
-        success: false,
-        text: `Failed to launch "${config.claudeBin}" in ${cwd}: ${err.message}`,
-        timedOut: false,
-        exitCode: null,
-        sessionId: undefined,
-        totalCostUsd: undefined,
-        invalidSession: false,
-      });
+      const text = `Failed to launch "${config.claudeBin}" in ${cwd}: ${err.message}`;
+      settle({ success: false, text, blocked: [], totalCostUsd: undefined }, null);
     });
 
-    child.on("close", (exitCode) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-
+    const finish = (exitCode: number | null) => {
+      const parsed = parseOutput(stdout, stderr, exitCode);
       if (timedOut) {
-        resolve({
-          success: false,
-          text: `Command timed out after ${config.commandTimeoutMs}ms and was killed. Output captured before kill:\n${stdout || stderr || "(none)"}`,
-          timedOut: true,
-          exitCode,
-          sessionId: undefined,
-          totalCostUsd: undefined,
-          invalidSession: false,
-        });
+        const minutes = Math.round(config.commandTimeoutMs / 60_000);
+        const text = `Stopped after the ${minutes}-minute limit, so this may be partly done. The conversation is kept: send "continue" to go on.`;
+        settle({ ...parsed, success: false, text }, exitCode);
         return;
       }
+      const sessionMissing =
+        // Nothing on stdout: an answer that happens to contain the words must not start a second run.
+        sessionArgs[0] === "--resume" && exitCode !== 0 && !stdout.trim() && /no conversation found/i.test(stderr);
+      settle(parsed, exitCode, sessionMissing);
+    };
 
-      if (resumeSessionId && isInvalidSessionError(stdout, stderr, exitCode)) {
-        resolve({
-          success: false,
-          text: "",
-          timedOut: false,
-          exitCode,
-          sessionId: undefined,
-          totalCostUsd: undefined,
-          invalidSession: true,
-        });
-        return;
-      }
-
-      resolve({
-        ...parseOutput(stdout, stderr, exitCode),
-        timedOut: false,
-        exitCode,
-        invalidSession: false,
-      });
+    // "close" waits for everyone who holds the output, such as a server the agent started. The run is
+    // over at "exit": the time limit stops there, and the output gets a moment to arrive.
+    child.on("exit", (exitCode) => {
+      timers.forEach(clearTimeout);
+      outputTimer = setTimeout(() => finish(exitCode), config.outputGraceMs);
     });
+    child.on("close", finish);
   });
-}
-
-/**
- * See the doc comment on `runClaudeCommand` for what this detects and why: an unknown `--resume`
- * ID is a CLI-level failure with no JSON on stdout, so this is a plain-text match on stderr rather
- * than a parsed field.
- */
-function isInvalidSessionError(stdout: string, stderr: string, exitCode: number | null): boolean {
-  if (exitCode === 0) return false;
-  return `${stdout}\n${stderr}`.toLowerCase().includes("no conversation found");
 }
 
 function parseOutput(
   stdout: string,
   stderr: string,
   exitCode: number | null,
-): Pick<ClaudeRunResult, "success" | "text" | "sessionId" | "totalCostUsd"> {
+): Pick<ClaudeRunResult, "success" | "text" | "blocked" | "totalCostUsd"> {
   const trimmed = stdout.trim();
-  if (trimmed) {
-    try {
-      const parsed = JSON.parse(trimmed) as ClaudePrintResult;
-      if (typeof parsed.result === "string") {
-        const isError = parsed.is_error === true;
-        return {
-          success: exitCode === 0 && !isError,
-          text: parsed.result,
-          sessionId: typeof parsed.session_id === "string" ? parsed.session_id : undefined,
-          totalCostUsd: typeof parsed.total_cost_usd === "number" ? parsed.total_cost_usd : undefined,
-        };
-      }
-    } catch {
-      // Not JSON (or not the shape we expect) — fall through to raw output below.
+  try {
+    const parsed = JSON.parse(trimmed) as ClaudePrintResult;
+    if (typeof parsed.result === "string") {
+      return {
+        success: exitCode === 0 && parsed.is_error !== true,
+        text: parsed.result,
+        blocked: describeDenials(parsed.permission_denials),
+        totalCostUsd: typeof parsed.total_cost_usd === "number" ? parsed.total_cost_usd : undefined,
+      };
     }
+  } catch {
+    // Not JSON: show the raw output below.
   }
 
   const combined = [trimmed, stderr.trim()].filter(Boolean).join("\n--- stderr ---\n");
   return {
-    success: exitCode === 0,
+    success: false,
     text: combined || `claude exited with code ${exitCode} and produced no output`,
-    sessionId: undefined,
+    blocked: [],
     totalCostUsd: undefined,
   };
+}
+
+function describeDenials(denials: unknown): string[] {
+  if (!Array.isArray(denials)) return [];
+  const lines = denials.map((denial: { tool_name?: unknown; tool_input?: Record<string, unknown> }) => {
+    const input = denial.tool_input ?? {};
+    const detail = input.command ?? input.file_path ?? input.url ?? JSON.stringify(input);
+    return `${String(denial.tool_name)}: ${String(detail).slice(0, 300)}`;
+  });
+  return [...new Set(lines)];
 }
