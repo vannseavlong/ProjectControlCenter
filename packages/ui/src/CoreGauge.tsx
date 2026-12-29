@@ -15,6 +15,9 @@ export interface CoreGaugeProps {
 
 const TICKS = 60;
 
+/** Rounded because Node and the browser differ in the last digits of sin/cos, which breaks hydration. */
+const point = (trig: number, radius: number) => Math.round((100 + trig * radius) * 1000) / 1000;
+
 /**
  * Radial "core" gauge for the engine-HUD look: tick ring, health arc, glowing centre. Presentation
  * only; the same shape is mirrored natively in the iOS/Android widgets (see Tasks/widgets-design.md).
@@ -42,10 +45,10 @@ export function CoreGauge({ value, total, tone, size = 160, label = "HEALTH", cl
         return (
           <line
             key={i}
-            x1={100 + Math.cos(a) * r1}
-            y1={100 + Math.sin(a) * r1}
-            x2={100 + Math.cos(a) * 92}
-            y2={100 + Math.sin(a) * 92}
+            x1={point(Math.cos(a), r1)}
+            y1={point(Math.sin(a), r1)}
+            x2={point(Math.cos(a), 92)}
+            y2={point(Math.sin(a), 92)}
             stroke={lit ? color : "oklch(var(--primary))"}
             strokeOpacity={lit ? 0.9 : long ? 0.45 : 0.22}
             strokeWidth={long ? 2.2 : 1.4}
