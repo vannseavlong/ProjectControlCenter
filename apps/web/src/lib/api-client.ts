@@ -2,6 +2,7 @@ import type {
   Agent,
   AgentStatus,
   Command,
+  Device,
   PortfolioItemInput,
   PortfolioResponse,
   Project,
@@ -61,6 +62,8 @@ export interface CreateAgentInput {
   brief?: string;
   voice_uri?: string;
   voice_name?: string;
+  device_id?: string;
+  full_access?: boolean;
 }
 
 /** Body shape for `PATCH /api/agents/:id`'s voice-only update — see `updateVoice` below. */
@@ -75,6 +78,8 @@ export interface UpdateAgentInput {
   assigned_project_id?: string;
   local_project_path?: string;
   brief?: string;
+  device_id?: string;
+  full_access?: boolean;
 }
 
 export interface SaveSettingInput {
@@ -181,6 +186,9 @@ export const api = {
         method: "POST",
         body: JSON.stringify({ message }),
       }),
+  },
+  devices: {
+    list: () => fetchJson<{ devices: Device[]; waiting: Record<string, number> }>("/api/devices"),
   },
   commands: {
     /** 404s if the command doesn't exist. */

@@ -1,95 +1,63 @@
-import { agentsTable, commandQueueTable, settingsTable } from "@pcc/db";
-import type { Command } from "@pcc/types";
+import { agentsTable, commandQueueTable } from "@pcc/db";
+import type { Agent, Command, CommandStatus } from "@pcc/types";
 import { logger } from "./logger";
+import { sheetCall } from "./sheet-call";
 
-const HEARTBEAT_KEY = "agent_bridge_last_seen";
+const INTERRUPTED =
+  "Interrupted: agent-bridge stopped or lost its connection during this, so it may be partly done. It was not repeated. " +
+  "Check the project, then send a new message to continue.";
+
+// Each request has its own time limit, so nothing after a timed-out one goes on in the background.
+const ownAgents = (deviceId: string): Promise<Agent[]> =>
+  sheetCall(["agents"], () => agentsTable().findMany({ where: { device_id: deviceId } }));
+const commandsWith = (status: CommandStatus): Promise<Command[]> =>
+  sheetCall(["command_queue"], () =>
+    commandQueueTable().findMany({ where: { status }, orderBy: "_created_at", order: "asc" }),
+  );
 
 /**
- * Finds the oldest `pending` command whose agent is `active`, and atomically claims it (`status:
- * "in_progress"`) so a restart mid-poll never double-processes a row (Tasks/agent-bridge.md §1).
- * `paused`/`fired` agents' pending commands are skipped and left queued exactly as they are —
- * §3's "only ever touch agents with status: 'active'" rule — so this walks the pending list
- * oldest-first looking for the first one backed by an active agent, rather than just taking the
- * head of the queue.
+ * Takes the oldest pending command of an active agent assigned to this computer.
+ *
+ * The sheet has no atomic update: lsdb reads the tab, then writes the row back, so two bridges
+ * claiming one command would both succeed. What makes this safe is that a command has exactly one
+ * possible claimer: the computer its agent is assigned to, which runs one bridge (`acquireDeviceLock`).
  */
-export async function claimNextPending(): Promise<Command | null> {
-  const pending = await commandQueueTable().findMany({
-    where: { status: "pending" },
-    orderBy: "_created_at",
-    order: "asc",
-  });
+export async function claimNextPending(deviceId: string): Promise<Command | null> {
+  const pending = await commandsWith("pending");
+  if (pending.length === 0) return null; // The usual case: one sheet read per poll.
 
-  for (const command of pending) {
-    const agent = await agentsTable().findOne({ where: { _id: command.agent_id } });
-    if (!agent) {
-      logger.warn("pending command references a missing agent, skipping", {
-        agent_id: command.agent_id,
-        command_id: command._id,
-      });
-      continue;
-    }
-    if (agent.status !== "active") {
-      continue;
-    }
+  const runnable = new Set((await ownAgents(deviceId)).filter((a) => a.status === "active").map((a) => a._id));
+  const command = pending.find((c) => runnable.has(c.agent_id));
+  if (!command) return null;
 
-    // Optimistic claim: only succeeds if the row is still "pending" at the moment of the write —
-    // guards against two daemon instances (or a restart racing itself) both picking the same row.
-    const claimed = await commandQueueTable().update({
+  const claimed = await sheetCall(["command_queue"], () =>
+    commandQueueTable().update({
       where: { _id: command._id, status: "pending" },
       data: { status: "in_progress" },
-    });
-    if (claimed !== 1) {
-      continue;
-    }
-
-    return { ...command, status: "in_progress" };
-  }
-
-  return null;
+    }),
+  );
+  return claimed === 1 ? { ...command, status: "in_progress" } : null;
 }
 
 /**
- * Startup recovery (Tasks/agent-bridge.md §3): any row still `in_progress` from a previous run
- * means the daemon crashed or was killed mid-execution — we can't know whether `claude -p`
- * actually finished, so the chosen behavior is to requeue it (`status: "pending"`) rather than
- * flag it `failed`, since a crash is an infrastructure problem, not a genuine task failure, and
- * requeueing means the instruction still gets attempted rather than silently dropped. The
- * `result` field gets a note explaining why it's back in the queue, so the history isn't lost —
- * the trade-off documented in the README is that a non-idempotent instruction could run twice if
- * the crash happened after `claude` actually finished its work but before this process wrote the
- * result back.
+ * Call only while nothing runs here: then this computer's `in_progress` commands were cut off. Costs
+ * no extra read before a claim, lsdb shares it. They are reported, not repeated: half-done work may not be safe to do twice. Other computers' commands are
+ * left alone, they may be running right now.
  */
-export async function recoverStaleInProgress(): Promise<number> {
-  const stale = await commandQueueTable().findMany({ where: { status: "in_progress" } });
-  for (const command of stale) {
-    await commandQueueTable().update({
-      where: { _id: command._id },
-      data: {
-        status: "pending",
-        result: `[agent-bridge] Requeued at ${new Date().toISOString()} — was still "in_progress" when the daemon started, meaning the previous run crashed or was killed mid-execution. Re-running from scratch; if the instruction wasn't idempotent it may partially repeat.`,
-      },
-    });
-    logger.warn("requeued stale in_progress command from a previous run", {
+export async function failInterrupted(deviceId: string): Promise<number> {
+  const running = await commandsWith("in_progress");
+  if (running.length === 0) return 0;
+
+  const own = new Set((await ownAgents(deviceId)).map((agent) => agent._id));
+  const interrupted = running.filter((command) => own.has(command.agent_id));
+  for (const command of interrupted) {
+    await sheetCall(["command_queue"], () =>
+      commandQueueTable().update({ where: { _id: command._id }, data: { status: "failed", result: INTERRUPTED } }),
+    );
+    logger.warn("command was interrupted by the last shutdown", {
       agent_id: command.agent_id,
       command_id: command._id,
     });
   }
-  return stale.length;
+  return interrupted.length;
 }
-
-/**
- * Writes a timestamp to the existing generic `settings` key/value table (no schema change needed
- * — `settingsTable()` was already built key-agnostic, see Tasks/agent-chat.md's 2026-07-16 20:48
- * entry) so a future frontend/backend session can surface a "bridge online" indicator on the
- * Agent Staff UI by reading `GET /api/settings` and checking whether this key's value is recent.
- * Documented as the concrete mechanism in Tasks/agent-bridge.md §4 rather than left as a vague
- * TODO — see this app's README for the exact contract a UI session would need.
- */
-export async function writeHeartbeat(): Promise<void> {
-  await settingsTable().upsert({
-    where: { key: HEARTBEAT_KEY },
-    data: { key: HEARTBEAT_KEY, value: new Date().toISOString(), secret: false },
-  });
-}
-
-export { HEARTBEAT_KEY };

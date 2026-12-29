@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import Link from "next/link";
 import { Activity, Server, Globe, Users, Timer, CheckCircle2, TriangleAlert } from "lucide-react";
 import { AreaTrendChart, Card, CoreGauge, DonutChart, EmptyState, Skeleton, StatusDot, type DonutChartSlice } from "@pcc/ui";
 import { BackendQuickActions } from "@/components/BackendQuickActions";
+import { useNow } from "@/hooks/useNow";
 import { useDeployStatuses, useProjects } from "@/hooks/useProjects";
 import { useAgents } from "@/hooks/useAgents";
 import { usePingLogs } from "@/hooks/usePingLogs";
@@ -22,16 +23,6 @@ import {
   REPEATED_FAILURES,
 } from "@/lib/ping-stats";
 import { pingStatusToTone } from "@/lib/status";
-
-/** Re-renders on a timer so a status ages into "unknown" on an open page even when no new data arrives. */
-function useNow(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
-}
 
 function SummaryCard({
   icon: Icon,

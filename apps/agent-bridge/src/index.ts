@@ -1,11 +1,18 @@
-import { agentsTable } from "@pcc/db";
+import { prepareDeviceTables } from "@pcc/db";
+import { killRunning, verifyClaudeCli } from "./claude-cli";
 import { config } from "./config";
+import { acquireDeviceLock, devicePlatform, loadDeviceId } from "./device";
 import { executeCommand } from "./execute";
+import { stopLeftoverRun } from "./leftover";
 import { logger } from "./logger";
-import { claimNextPending, recoverStaleInProgress, writeHeartbeat } from "./queue";
+import { flushOutbox } from "./outbox";
+import { Presence } from "./presence";
+import { claimNextPending, failInterrupted } from "./queue";
+import { sheetCall } from "./sheet-call";
 
 let wake: (() => void) | null = null;
 let shuttingDown = false;
+let shutdownRequestedAt = 0;
 
 /**
  * Sleeps for `ms`, but resolves immediately if `interrupt()` is called while sleeping — used so
@@ -31,31 +38,32 @@ function interrupt(): void {
 }
 
 /**
- * Confirms `ADMIN_SHEET_ID` (and the rest of the Sheets credentials) actually work before
- * entering the poll loop, per Tasks/agent-bridge.md §0. Deliberately just exercises the real
- * adapter (`agentsTable().count()`) rather than re-validating env vars by hand — `packages/db`'s
- * `buildAdapter()` already throws a clear `Missing required env var: X` error for any missing
- * credential the first time a table is touched, so this call surfaces both "env var missing" and
- * "credentials present but Sheets rejected them" with the same code path.
+ * Everything that must work before any command is taken: a Claude CLI that can block unapproved
+ * actions, and a reachable sheet with this computer registered in it.
  */
-async function verifyStartup(): Promise<void> {
-  const agentCount = await agentsTable().count();
-  logger.info("startup health check passed", { admin_sheet_reachable: true, agent_count: agentCount });
+async function verifyStartup(presence: Presence): Promise<void> {
+  await stopLeftoverRun();
+  await verifyClaudeCli();
+  await sheetCall(["devices", "agents"], prepareDeviceTables);
+  await presence.register();
 }
 
 function requestShutdown(signal: string): void {
   if (shuttingDown) {
+    // One Ctrl-C can arrive twice: from the terminal, and passed on by pnpm or tsx.
+    if (Date.now() - shutdownRequestedAt < 1_000) return;
     logger.warn("second shutdown signal received, exiting immediately", { signal });
+    killRunning();
     process.exit(1);
   }
   shuttingDown = true;
+  shutdownRequestedAt = Date.now();
   logger.info("shutdown requested — will finish the in-flight command (if any) and stop, not abandon it", { signal });
   interrupt();
 }
 
 async function main(): Promise<void> {
-  // Registered before any `await` — a signal arriving during verifyStartup()/
-  // recoverStaleInProgress() (e.g. a slow first OAuth token refresh) must still hit this handler
+  // Registered before any `await` — a signal arriving during verifyStartup() (e.g. a slow first OAuth token refresh) must still hit this handler
   // instead of Node's default terminate-immediately behavior, which would skip the "shutdown
   // requested" log and any chance of exiting cleanly. Confirmed this mattered by testing: an
   // earlier version registered these after startup and a SIGTERM during that window silently
@@ -68,10 +76,18 @@ async function main(): Promise<void> {
     command_timeout_ms: config.commandTimeoutMs,
   });
 
+  const deviceId = loadDeviceId(config.stateDir);
+  if (!(await acquireDeviceLock(config.stateDir, deviceId))) {
+    logger.error("another agent-bridge is already running on this computer, exiting");
+    process.exit(1);
+  }
+  const presence = new Presence({ device_id: deviceId, name: config.deviceName, platform: devicePlatform() });
+
   try {
-    await verifyStartup();
+    await verifyStartup(presence);
+    logger.info("startup check passed", { device_id: deviceId, device_name: config.deviceName });
   } catch (err) {
-    logger.error("startup health check failed — cannot reach ADMIN_SHEET_ID, exiting", {
+    logger.error("startup check failed, exiting", {
       error: err instanceof Error ? err.message : String(err),
     });
     process.exit(1);
@@ -82,33 +98,27 @@ async function main(): Promise<void> {
     process.exit(0);
   }
 
-  const requeued = await recoverStaleInProgress();
-  if (requeued > 0) {
-    logger.warn("recovered stale in_progress command(s) left over from a previous run", { count: requeued });
-  }
-
-  if (shuttingDown) {
-    logger.info("shutdown requested during startup recovery, exiting without entering the poll loop");
-    process.exit(0);
-  }
+  // On its own timer, so the computer stays "online" during a long command.
+  const heartbeat = setInterval(() => void presence.beat(), config.heartbeatMs);
 
   let backoffMs = config.pollIntervalMs;
   const maxBackoffMs = 60_000;
 
   while (!shuttingDown) {
     try {
-      await writeHeartbeat();
-      const claimed = await claimNextPending();
+      await flushOutbox(); // First, or a finished command would count as interrupted.
+      await failInterrupted(deviceId);
+      const claimed = await claimNextPending(deviceId);
 
       if (claimed) {
-        await executeCommand(claimed);
+        await executeCommand(claimed, deviceId, presence);
         backoffMs = config.pollIntervalMs;
         continue;
       }
 
       backoffMs = config.pollIntervalMs;
-      // Guards a race with requestShutdown(): if the signal arrived while writeHeartbeat()/
-      // claimNextPending() were still in flight, `interrupt()` already fired-and-missed (sleep()
+      // Guards a race with requestShutdown(): if the signal arrived while claimNextPending()
+      // was still in flight, `interrupt()` already fired-and-missed (sleep()
       // hadn't been called yet, so `wake` was still null) — without this check we'd start a
       // fresh, un-interrupted full-length sleep right after shuttingDown flipped to true.
       if (!shuttingDown) {
@@ -130,6 +140,8 @@ async function main(): Promise<void> {
     }
   }
 
+  clearInterval(heartbeat);
+  await presence.beat();
   logger.info("shutdown complete");
   process.exit(0);
 }

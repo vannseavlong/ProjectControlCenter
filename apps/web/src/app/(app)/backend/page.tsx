@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { GitFork, MoreVertical, Pause, Pencil, Play, Search, Server, TriangleAlert, Trash2 } from "lucide-react";
 import {
@@ -26,6 +26,7 @@ import {
   UptimeHistory,
 } from "@pcc/ui";
 import type { PingEntry, Project } from "@pcc/types";
+import { useNow } from "@/hooks/useNow";
 import { useDeleteProject, usePauseProject, useProjects } from "@/hooks/useProjects";
 import { usePageSize } from "@/hooks/usePageSize";
 import { usePingLogs } from "@/hooks/usePingLogs";
@@ -41,16 +42,6 @@ import { PageSizeSelect } from "@/components/PageSizeSelect";
 /** The response covers two weeks; these keep a row of ticks and a 64px sparkline readable. */
 const HISTORY_POINTS = 50;
 const SPARKLINE_POINTS = 20;
-
-/** Re-renders on a timer so a status ages into "unknown" on an open page even when no new data arrives. */
-function useNow(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
-}
 
 /** Ping logs for one project, chronological (oldest first) — feeds both the row sparkline and the history section below. */
 function projectPingLogsAscending(pingLogs: PingEntry[] | undefined, projectId: string): PingEntry[] {

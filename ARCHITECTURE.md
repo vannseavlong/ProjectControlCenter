@@ -18,10 +18,10 @@ flowchart TB
         API["API routes"]
     end
     Cron["GitHub Actions: health-check-cron.yml<br/>every 4 hours, or by hand"]
-    DB[("Admin Google Sheet<br/>projects, ping_logs, agents,<br/>command_queue, settings, portfolio")]
+    DB[("Admin Google Sheet<br/>projects, ping_logs, agents,<br/>command_queue, settings, portfolio, devices")]
     Services["Your backends and frontends"]
     VercelAPI["Vercel API"]
-    subgraph local["Your computer"]
+    subgraph local["Each of your computers"]
         Bridge["agent-bridge daemon"] --> CLI["Claude Code CLI"]
     end
 
@@ -64,8 +64,9 @@ By design (plan §4.4, Option A) it's a **small daemon that runs on your own mac
 Vercel — this is the intentional bridge between the hosted portal and your local filesystem,
 since Vercel can't reach either.
 
-The daemon is built, see [apps/agent-bridge/README.md](./apps/agent-bridge/README.md). It runs Claude Code
-without permission prompts, so only mark an agent active for a folder you trust it with. The flow:
+The daemon is built, see [apps/agent-bridge/README.md](./apps/agent-bridge/README.md). It runs on every computer you
+use, and each agent is assigned to one of them. Actions that need approval are blocked and reported, unless the agent
+has full access. The flow:
 
 ```mermaid
 sequenceDiagram
@@ -77,7 +78,7 @@ sequenceDiagram
 
     You->>Web: POST /api/agents/:id/message
     Web->>Q: insert row (status: pending)
-    Bridge->>Q: poll for status = pending
+    Bridge->>Q: poll for pending commands of its own agents
     Bridge->>Q: claim row (status: in_progress)
     Bridge->>CLI: run in agent.local_project_path,<br/>instruction as the prompt
     CLI-->>Bridge: stdout / result
@@ -188,7 +189,9 @@ backend does not call it either.
 | Installable app with offline copy | Built | `public/sw.js`, `lib/offline.ts` |
 | Widget API, iOS and Android widgets | API built and tested. Use on real phones: unknown | `api/widget/**`, `apps/ios`, `apps/android` |
 | Agent messages from the portal | Built: message route, queue, result polling, daemon. In use: unknown | `api/agents/[id]/message`, `apps/agent-bridge` |
-| Several computers, remote terminal | Not built, design only | `Tasks/agent-bridge.md` §6 and §7 |
+| Several computers, agent status, blocked actions | Built 2026-12-29. Not yet run against the production sheet | `apps/agent-bridge`, `lib/devices.ts`, `api/devices` |
+| Approving a blocked action from the portal | Not built | `Tasks/_plans/PCC-multi-agent-desktop-audit.md` |
+| Remote terminal | Not built, design only | `Tasks/agent-bridge.md` §7 |
 | Render and Vercel tokens typed in Settings | Saved but never read. The code uses environment variables | `lib/env.ts` |
 | Alerts | Not built | |
 | Money, growth numbers, founder hours | Not built | §7 |
@@ -200,6 +203,7 @@ backend does not call it either.
 | Backend status and failure streak | `projects`, `ping_logs` | Fix or wake a service |
 | Success rate, average response, 14 days, timeouts left out of the average | `ping_logs` | Move or upgrade hosting |
 | Frontend live | Live check from the dashboard | Fix a site |
+| Computer online (seen in the last 90 s), agent running or needs you | `devices` tab, written by each bridge | Answer an agent, start a bridge |
 | Portfolio status, health, milestone, blocker | `portfolio` tab, entered by the owner or the daily update. The page shows the date of each | Continue, improve, pause or stop |
 | Portfolio priority, decision, decision due | `portfolio` tab, entered by the owner only, with a review date | Continue, improve, pause or stop |
 
@@ -209,6 +213,5 @@ backend does not call it either.
 | Cash collected, costs, contribution | Read each project's own ledger once it exists; keep estimated, invoiced and collected apart |
 | YouTube and Growth Ops numbers | Read them from Growth Ops, do not copy them by hand |
 | Founder hours | One weekly number per project, entered at the review |
-| Bridge online | The daemon already writes `agent_bridge_last_seen` in `settings`; no page shows it |
 
 Missing values are shown as missing, never as zero. The follow-up tasks are in `Tasks/1-backlog/PCC-later.md`.

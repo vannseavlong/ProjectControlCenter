@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { Badge, Button, Card, Input, Label, Skeleton } from "@pcc/ui";
 import type { SaveSettingInput } from "@/lib/api-client";
 import { PortfolioKeyCard } from "@/components/PortfolioKeyCard";
+import { DevicesCard } from "@/components/DevicesCard";
 import { WidgetAccessCard } from "@/components/WidgetAccessCard";
 import { useSaveSettings, useSettings } from "@/hooks/useSettings";
 
@@ -104,6 +105,8 @@ export default function SettingsPage() {
           </form>
         )}
       </Card>
+
+      <DevicesCard />
 
       <WidgetAccessCard />
 

@@ -14,10 +14,14 @@ import {
   DropdownMenuTrigger,
   EmptyState,
   Skeleton,
+  StatusDot,
 } from "@pcc/ui";
-import type { Agent, AgentStatus } from "@pcc/types";
+import type { Agent, AgentStatus, Device } from "@pcc/types";
 import { useAgents, useDeleteAgent, useUpdateAgentStatus } from "@/hooks/useAgents";
+import { useDevices, useWaitingMessages } from "@/hooks/useDevices";
+import { useNow } from "@/hooks/useNow";
 import { useProjects } from "@/hooks/useProjects";
+import { agentWorkState, lastActive } from "@/lib/devices";
 import { formatRelativeTime } from "@/lib/format";
 import { CreateAgentDialog } from "@/components/CreateAgentDialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -39,7 +43,16 @@ function initials(name: string): string {
     .toUpperCase();
 }
 
-function AgentCard({ agent, projectName }: { agent: Agent; projectName: string }) {
+interface AgentCardProps {
+  agent: Agent;
+  projectName: string;
+  devices: Device[] | undefined;
+  waiting: number;
+  now: number;
+}
+
+function AgentCard({ agent, projectName, devices, waiting, now }: AgentCardProps) {
+  const work = agentWorkState(agent, devices, now);
   const updateStatus = useUpdateAgentStatus();
   const deleteAgent = useDeleteAgent();
 
@@ -114,9 +127,14 @@ function AgentCard({ agent, projectName }: { agent: Agent; projectName: string }
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <StatusDot tone={work.tone} label={work.label} />
+        {waiting > 0 ? <Badge variant="secondary">{waiting} waiting</Badge> : null}
+        {agent.full_access ? <Badge variant="outline">Full access</Badge> : null}
+      </div>
       <div className="flex items-center justify-between">
         <Badge variant={STATUS_BADGE[agent.status]}>{agent.status}</Badge>
-        <span className="font-mono text-xs text-muted-foreground">{formatRelativeTime(agent.last_active)}</span>
+        <span className="font-mono text-xs text-muted-foreground">{formatRelativeTime(lastActive(agent, devices), now)}</span>
       </div>
     </Card>
   );
@@ -125,6 +143,9 @@ function AgentCard({ agent, projectName }: { agent: Agent; projectName: string }
 export default function AgentStaffPage() {
   const { data: agents, isLoading } = useAgents();
   const { data: projects } = useProjects();
+  const { data: devices } = useDevices();
+  const { data: waiting } = useWaitingMessages();
+  const now = useNow();
   const projectNameById = new Map((projects ?? []).map((p) => [p._id, p.project_name]));
 
   return (
@@ -152,7 +173,14 @@ export default function AgentStaffPage() {
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {agents.map((agent) => (
-            <AgentCard key={agent._id} agent={agent} projectName={projectNameById.get(agent.assigned_project_id) ?? "Unknown project"} />
+            <AgentCard
+              key={agent._id}
+              agent={agent}
+              projectName={projectNameById.get(agent.assigned_project_id) ?? "Unknown project"}
+              devices={devices}
+              waiting={waiting?.[agent._id] ?? 0}
+              now={now}
+            />
           ))}
         </div>
       )}

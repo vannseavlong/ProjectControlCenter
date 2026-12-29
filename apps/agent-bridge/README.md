@@ -7,32 +7,31 @@ Code CLI, and writes results back to the row. The portal side is built too.
 
 ## What it does
 
-The portal (`apps/web`) is hosted on Vercel and can't reach your local filesystem or run the Claude Code CLI. This
-process runs on your own machine instead:
+The portal runs on Vercel and can't reach your files or run the Claude Code CLI. This process runs on each of your
+computers instead, one per computer.
 
-1. **Startup health check** — confirms `ADMIN_SHEET_ID` (and the rest of the Sheets credentials) are reachable via
-   `agentsTable().count()` before doing anything else. Exits non-zero immediately if that fails, rather than entering
-   a poll loop that will just keep failing.
-2. **Startup recovery** — any `command_queue` row still `status: "in_progress"` from a previous run (the process
-   crashed or was killed mid-execution) gets requeued to `"pending"` with a note in `result` explaining why. See
-   "Known limitations" below for the trade-off this implies.
-3. **Poll loop**, every `pollIntervalMs` (default 10s):
-   - Writes a heartbeat timestamp (see "Bridge online indicator" below).
-   - Claims the oldest `pending` command belonging to an `active` agent (`claimNextPending()` in `src/queue.ts`) —
-     an optimistic `update({ where: { status: "pending" } })` so two daemon instances (or a restart racing itself)
-     can't both grab the same row. Commands belonging to `paused`/`fired` agents are skipped and left queued exactly
-     as-is; they're picked up once/if the agent goes `active` again.
-   - If a command was claimed, executes it (`executeCommand()` in `src/execute.ts`): re-checks the agent is still
-     `active` (in case it was paused/fired in the gap between claim and execution — if not, releases the row back to
-     `"pending"` rather than failing it), builds a prompt from the agent's `brief` + the command's `instruction`, and
-     shells out to the Claude Code CLI in the agent's `local_project_path` (`runClaudeCommand()` in
-     `src/claude-cli.ts`). Writes `status: "done" | "failed"` and `result` back to the row, and bumps the agent's
-     `last_active`.
-   - On any error (most commonly Sheets' 60-reads/min quota, plan §11), backs off geometrically (starting at
-     `pollIntervalMs`, doubling up to a 60s cap) instead of hammering the API every cycle while it's failing.
-4. **Graceful shutdown** — `SIGINT`/`SIGTERM` sets a flag checked at each loop boundary; an in-flight command is
-   allowed to finish and write its result rather than being abandoned mid-execution. A second signal forces an
-   immediate exit.
+1. **Start.** Checks that the Claude CLI can block unapproved actions, adds the `devices` tab and the missing `agents`
+   columns to the sheet, and registers this computer. Exits if any of that fails, or if a bridge already runs here.
+2. **Interrupted work.** An agent that outlived a killed bridge is stopped. Commands of this computer that were cut off
+   are marked `failed` with an explanation. They are never repeated on their own.
+3. **Every 10 s** it takes the oldest `pending` command of an `active` agent assigned to this computer, runs it in the
+   agent's folder, and writes the result back. One command at a time. A result the sheet refuses is kept in `~/.pcc`
+   and written later.
+4. **Every 30 s** it reports that the computer is online, and what each agent is doing.
+5. **Stop.** On `SIGINT` or `SIGTERM` it finishes the current command first. A second signal ends that command too.
+
+## Several computers
+
+- Each computer creates its own id on the first run and keeps it in `~/.pcc`, together with its agents' sessions.
+- In the portal, choose a computer for every agent. An agent without one can't receive messages.
+- Two bridges can't take the same command, because only the agent's own computer may take it. The sheet itself can't
+  guarantee this: it has no atomic update.
+- **Stop every older bridge before starting this version.** Older ones take commands of any computer, and run them
+  without approval.
+- **Copying a home folder to another computer** (Migration Assistant, a restored backup) copies the id too. Delete
+  `~/.pcc` on the new computer before starting the bridge there, or both take the same commands.
+- **Windows:** run the bridge inside WSL. Directly on Windows it is untested, and can't start an npm-installed `claude`.
+- Every computer and the portal share Google's limit of 60 sheet reads per minute. An idle bridge uses about 8.
 
 ## Running it locally (foreground / dev)
 
@@ -57,6 +56,8 @@ don't share env across sibling packages — see the root `CLAUDE.md`'s Data laye
 | `AGENT_BRIDGE_POLL_INTERVAL_MS` | no | Default `10000` (10s) |
 | `AGENT_BRIDGE_COMMAND_TIMEOUT_MS` | no | Default `600000` (10 min) — see "Known limitations" |
 | `AGENT_BRIDGE_MAX_RESULT_LENGTH` | no | Default `40000` — see "Known limitations" |
+| `AGENT_BRIDGE_DEVICE_NAME` | no | Name shown in the portal. Default: the computer's host name |
+| `AGENT_BRIDGE_STATE_DIR` | no | Default `~/.pcc` |
 | `AGENT_BRIDGE_CLAUDE_BIN` | no | Default `claude` — override only if the CLI isn't on `PATH` under that name |
 
 None of the Sheets credential vars are re-validated in `src/config.ts` itself — `packages/db`'s `buildAdapter()`
@@ -98,6 +99,9 @@ the locations below):
   <true/>
   <key>KeepAlive</key>
   <true/>
+  <!-- Seconds to finish the current command when stopped. The default, 20, would cut it off. -->
+  <key>ExitTimeOut</key>
+  <integer>660</integer>
 
   <key>StandardOutPath</key>
   <string>/Users/YOUR_USER/Library/Logs/pcc-agent-bridge.log</string>
@@ -116,78 +120,37 @@ tail -f ~/Library/Logs/pcc-agent-bridge.log                               # watc
 ```
 
 `KeepAlive: true` restarts the process if it ever exits unexpectedly (e.g. an uncaught error) — combined with the
-startup recovery step above, a crash mid-command self-heals on the next launch rather than needing a manual restart.
+startup step above, the bridge comes back after a crash and reports the command that was cut off.
 Note this still doesn't cover the machine being asleep or powered off — see "Known limitations."
+
+## What an agent may do
+
+By default (`acceptEdits` with `--permission-prompts none`) an agent can read and edit files in its folder and run what
+the project's or your own Claude settings already allow. Anything else is blocked, listed in the reply under "Needs
+you", and the agent shows as "Needs you" in the portal. To let a project's agents run its tests, add them to that
+project's `.claude/settings.json` permissions.
+
+**Full access** in the agent's settings turns all of that off (`bypassPermissions`). Use it only for a folder and
+computer where any command is acceptable. Approving a single blocked action from the portal is not built yet.
+
+`claude -p` also runs the hooks and MCP servers of the project folder without asking, so only point agents at
+repositories you trust.
 
 ## Known limitations
 
-- **Session continuity via `--resume`, with a stale-session fallback.** Each command runs `claude -p --resume
-  <agent.claude_session_id>` (`runClaudeCommand()` in `src/claude-cli.ts`) when the agent has a stored session ID
-  from a previous command, so the CLI's own conversation history — prior exploration, file reads, decisions —
-  carries forward instead of every command starting from zero. `execute.ts` persists the `session_id` the CLI
-  returns back onto the agent row after every command (even a task-level failure still leaves a resumable session,
-  so it's persisted then too — only a launch failure or timeout with no `session_id` at all skips the write), so the
-  *next* command for that agent resumes from there. If the stored ID has gone stale (session expired, deleted, or
-  otherwise unknown to the CLI — confirmed live: an unresolvable `--resume` ID exits non-zero with a plain-text
-  `No conversation found with session ID: ...` on stderr, no JSON at all), `runClaudeCommand()` logs a warning and
-  retries once with a genuinely fresh session rather than failing the command outright. `execute.ts`'s
-  `buildPrompt()` still re-supplies the agent's standing `brief` on every call regardless — cheap insurance for
-  exactly this fallback case, since a freshly-started session would otherwise have no context beyond the one
-  instruction. Practical effect/trade-off: an agent's session context now only grows across commands (no pruning),
-  so a long-running agent's `claude -p` calls get more expensive and slower over time as the resumed conversation's
-  history accumulates — there's no mechanism yet to reset or cap it short of clearing `claude_session_id` by hand.
-  Each "command finished" log line now also includes `cost_usd` (the CLI's own `total_cost_usd` for that call) for
-  basic cost visibility, which didn't exist before this.
-- **10-minute default command timeout** (`AGENT_BRIDGE_COMMAND_TIMEOUT_MS`). A `claude -p` run that exceeds this is
-  killed (`SIGTERM`) and the command is marked `failed` with whatever output was captured before the kill. A task
-  that genuinely needs longer should be split into smaller instructions rather than raising this — the whole queue
-  processes one command at a time (no concurrency), so a single very long-running command blocks everything behind
-  it.
-- **~50,000-character Sheets cell limit.** `result` is truncated at `AGENT_BRIDGE_MAX_RESULT_LENGTH` (default 40,000,
-  leaving headroom under Sheets' actual ~50k cap) with a trailing note stating how many characters were cut. A very
-  verbose `claude -p` response will lose its tail, not fail the write.
-- **Non-idempotent retry risk on crash recovery.** `recoverStaleInProgress()` (`src/queue.ts`) requeues any row still
-  `"in_progress"` at startup, on the assumption that a crash mid-command means the instruction wasn't safely
-  completed — but there's no way to actually know that. If the crash happened *after* `claude` finished its work but
-  *before* this process wrote the result back, the instruction will run again from scratch on the next poll. Prefer
-  idempotent instructions where practical; this can't be fully solved without two-phase commit semantics the queue
-  doesn't have.
-- **Only works while this process is running.** Nothing in `command_queue` executes while the daemon isn't running —
-  machine asleep, powered off, process killed and not yet restarted by `launchd`'s `KeepAlive`, etc. A command sent
-  during that window simply sits `pending` until the daemon is back up and polls again. This is the constraint
-  plan §11 and `Tasks/agent-bridge.md` §4 call out explicitly — see "Bridge online indicator" below for how a future
-  UI is meant to surface it.
-
-## Bridge online indicator (for a future UI session)
-
-This app doesn't build any UI itself (`apps/agent-bridge` never touches `apps/web`, per the root `CLAUDE.md`'s
-package boundaries) — this section documents the contract precisely enough for a future frontend/backend session to
-build a "bridge online" indicator on the Agent Staff UI against it, per `Tasks/agent-bridge.md` §4.
-
-- **Where**: the existing generic `settings` key/value table (`settingsTable()` from `@pcc/db`, no schema change
-  needed — it was already built key-agnostic).
-- **Key**: `agent_bridge_last_seen` (exported as `HEARTBEAT_KEY` from `src/queue.ts`, in case the constant needs to
-  be referenced rather than the literal string).
-- **Value**: an ISO-8601 timestamp string (`new Date().toISOString()`), `secret: false`.
-- **Write frequency**: once per poll cycle, i.e. roughly every `pollIntervalMs` (default 10s) — see the top of the
-  `while (!shuttingDown)` loop in `src/index.ts`.
-- **How a consumer should judge staleness**: read the value via `GET /api/settings`, parse it as a timestamp, and
-  compare against "now." Treat the bridge as **offline** if the timestamp is older than roughly **2–3x the poll
-  interval** (so ~20–30s at the default 10s interval) — a single missed cycle shouldn't flip the indicator, but two
-  or three in a row reliably means the process isn't running or is stuck. The key is simply absent (never written)
-  the very first time the daemon has never run at all; a consumer should treat "missing key" the same as "offline,"
-  not as an error.
-
-## Security note
-
-`runClaudeCommand()` uses `--permission-mode bypassPermissions`, not `--dangerously-skip-permissions` — deliberate,
-since this daemon runs fully unattended and there's no one present to answer a permission prompt. Every command sent
-to an `active` agent executes with full tool access in that agent's `local_project_path`, no per-tool confirmation.
-That's the trade-off inherent to assigning a project to an active agent in this system: only mark an agent `active`
-for a project path you're comfortable letting Claude Code operate on autonomously.
+- **10-minute limit** per command (`AGENT_BRIDGE_COMMAND_TIMEOUT_MS`). The run is stopped, the conversation is kept, and
+  the next message continues it.
+- **One command at a time** per computer.
+- **Sessions only grow.** Long conversations get slower and more expensive. To start fresh, stop the bridge and remove
+  the agent from `~/.pcc/sessions.json`; also clear `claude_session_id` in the sheet if it has one.
+- **Sessions stay on their computer.** An agent moved to another one starts a new conversation.
+- **Sleep.** On macOS the computer stays awake while an agent works, unless the lid is closed.
+- **Results** are cut at 40,000 characters, because a sheet cell holds about 50,000.
 
 ## Testing it alone
 
 This daemon works standalone against `command_queue` — you can insert a row by hand (or via a throwaway script using
-`commandQueueTable().create(...)`) and watch it get claimed, executed, and resolved. The portal side
+`commandQueueTable().create(...)`) and watch it get claimed, executed, and resolved. Its agent needs this computer's `device_id`. The portal side
 (`POST /api/agents/:id/message` and `GET /api/commands/:id` in `apps/web`) is built too.
+
+`pnpm --filter @pcc/agent-bridge test` runs the bridge code against an in-memory sheet and a stand-in for the CLI.
