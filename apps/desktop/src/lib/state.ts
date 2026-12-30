@@ -1,4 +1,4 @@
-import type { AgentInfo, Approval, Goal, Run, RunEventRecord, RuntimeStatus, Task, Worktree } from "@pcc/protocol";
+import type { AccountInfo, AccountLimit, AgentInfo, Approval, Goal, Run, RunEventRecord, RuntimeStatus, Task, Worktree } from "@pcc/protocol";
 
 /** Everything the window shows. Changed only through `reduce`. */
 export interface State {
@@ -13,14 +13,13 @@ export interface State {
   approvals: Record<string, Approval>;
   /** Newest first. */
   goals: Goal[];
+  /** Oldest first. Empty until read. */
+  accounts: AccountInfo[];
   /** Stored events by run, oldest first. */
   events: Record<string, RunEventRecord[]>;
   /** Text being written, by run. Starts with `CUT` when its beginning was missed. The stored event with the whole text replaces it. */
   drafts: Record<string, string>;
-  limit: Limit | null;
 }
-
-export type Limit = Extract<RunEventRecord["event"], { type: "limit" }> & { at: string };
 
 export const CUT = "…";
 
@@ -32,9 +31,9 @@ export const initialState: State = {
   runs: {},
   approvals: {},
   goals: [],
+  accounts: [],
   events: {},
   drafts: {},
-  limit: null,
 };
 
 export type Action =
@@ -45,6 +44,7 @@ export type Action =
   | { type: "worktree"; agentId: string; worktree: Worktree | null }
   | { type: "goals"; goals: Goal[] }
   | { type: "goal"; goal: Goal }
+  | { type: "accounts"; accounts: AccountInfo[] }
   | { type: "history"; runs: Run[] }
   | { type: "events"; runId: string; events: RunEventRecord[] }
   | { type: "event"; record: RunEventRecord };
@@ -114,6 +114,11 @@ export function reduce(state: State, action: Action): State {
       const isKnown = state.goals.some(({ id }) => id === goal.id);
       return { ...state, goals: isKnown ? state.goals.map((known) => (known.id === goal.id ? goal : known)) : [goal, ...state.goals] };
     }
+    case "accounts": {
+      const { accounts } = action;
+      const accountOf = (agentId: string) => (accounts.find(({ agent_ids }) => agent_ids.includes(agentId)) ?? accounts[0])?.id ?? "";
+      return { ...state, accounts, agents: state.agents?.map((agent) => ({ ...agent, account_id: accountOf(agent.id) })) ?? null };
+    }
     case "history":
       return { ...state, runs: mergeRuns(state.runs, action.runs) };
     case "events":
@@ -143,7 +148,6 @@ function applyEvent(state: State, record: RunEventRecord): State {
       return { ...state, drafts: { ...state.drafts, [runId]: (state.drafts[runId] ?? "") + event.text } };
     default: {
       const next = { ...state, events: { ...state.events, [runId]: mergeEvents(state.events[runId], [record]) } };
-      if (event.type === "limit") next.limit = { ...event, at: record.at };
       if (event.type !== "limit") next.drafts = without(state.drafts, runId); // What was being written is complete now.
       return next;
     }
@@ -173,6 +177,7 @@ export function knownAgents(state: State): AgentInfo[] {
       brief: "",
       status: "active",
       full_access: false,
+      account_id: "",
       last_run: null,
       worktree: null,
     });
@@ -223,6 +228,21 @@ export function taskColumns(tasks: Task[]): Task[][] {
   for (const task of tasks) (columns[depthOf(task)] ??= []).push(task);
   return columns;
 }
+
+/** What is still true: a window that was reset says nothing any more. */
+export const currentLimits = ({ limits }: AccountInfo, now: number): AccountLimit[] =>
+  limits.filter(({ resets_at }) => resets_at === null || Date.parse(resets_at) > now);
+
+export const limitHolds = ({ blocked, resets_at }: AccountLimit, now: number): boolean =>
+  blocked && (resets_at === null || Date.parse(resets_at) > now);
+
+/** The reached limit that ends last, because the agents wait for all of them. */
+export const reachedLimit = ({ limits }: AccountInfo, now: number): AccountLimit | undefined => {
+  const ends = ({ resets_at }: AccountLimit) => (resets_at === null ? Infinity : Date.parse(resets_at));
+  return limits.filter((limit) => limitHolds(limit, now)).sort((a, b) => (ends(a) < ends(b) ? 1 : -1))[0];
+};
+
+export const agentsOf = (accountId: string, agents: AgentInfo[]): AgentInfo[] => agents.filter(({ account_id }) => account_id === accountId);
 
 /** Agents by project. Agents whose project is unknown come last. */
 export function byProject(agents: AgentInfo[]): { project: string | null; agents: AgentInfo[] }[] {

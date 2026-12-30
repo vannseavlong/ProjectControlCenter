@@ -85,7 +85,38 @@ const MIGRATIONS = [
     goal TEXT NOT NULL
   ) STRICT;
   `,
+  // The first account is the login the vendor's program already has. `after_run`: the conversation has later runs only.
+  `
+  CREATE TABLE accounts (
+    n INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    provider TEXT NOT NULL,
+    name TEXT NOT NULL,
+    folder TEXT,
+    limits TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  ) STRICT;
+  INSERT INTO accounts (id, provider, name, folder, limits, created_at)
+    VALUES ('claude', 'claude', 'Claude', NULL, '[]', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+  CREATE TABLE placements (
+    agent_id TEXT NOT NULL PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES accounts (id),
+    handoff TEXT NOT NULL
+  ) STRICT;
+  ALTER TABLE runs ADD COLUMN account_id TEXT;
+  ALTER TABLE runs ADD COLUMN input_tokens INTEGER;
+  ALTER TABLE runs ADD COLUMN output_tokens INTEGER;
+  ALTER TABLE runs ADD COLUMN cost_usd REAL;
+  CREATE INDEX runs_by_session ON runs (session_id);
+  ALTER TABLE sessions ADD COLUMN after_run INTEGER NOT NULL DEFAULT 0;
+  UPDATE sessions SET after_run = CASE session_id
+    WHEN '' THEN (SELECT COALESCE(MAX(n), 0) FROM runs)
+    ELSE COALESCE((SELECT MIN(n) - 1 FROM runs WHERE runs.session_id = sessions.session_id), 0) END;
+  `,
 ];
+
+/** The login that was there before accounts were. */
+export const FIRST_ACCOUNT = "claude";
 
 export const LATEST = MIGRATIONS.length;
 

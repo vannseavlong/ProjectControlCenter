@@ -1,6 +1,7 @@
-import type { AgentInfo, Approval, Goal, Run, RunEvent, RunEventRecord, RuntimeStatus, Task } from "@pcc/protocol";
+import type { AccountInfo, AgentInfo, Approval, Goal, Run, RunEvent, RunEventRecord, RuntimeStatus, Task } from "@pcc/protocol";
 import { describe, expect, it } from "vitest";
-import { agentState, byProject, currentRun, CUT, goalIsOpen, goalNeedsOwner, knownAgents, initialState, openApprovals, reduce, runsOf, taskColumns, type State } from "./state";
+import { describeUsage } from "./format";
+import { agentState, currentLimits, limitHolds, byProject, currentRun, CUT, goalIsOpen, goalNeedsOwner, knownAgents, initialState, openApprovals, reduce, runsOf, taskColumns, type State } from "./state";
 
 const run = (id: string, status: Run["status"], fields: Partial<Run> = {}): Run => ({
   id,
@@ -12,6 +13,10 @@ const run = (id: string, status: Run["status"], fields: Partial<Run> = {}): Run 
   instruction: "Fix it",
   cwd: "/tmp",
   session_id: null,
+  account_id: null,
+  input_tokens: null,
+  output_tokens: null,
+  cost_usd: null,
   status,
   result: null,
   started_at: `2026-01-01T00:00:0${id.slice(1)}.000Z`,
@@ -26,6 +31,7 @@ const agent = (fields: Partial<AgentInfo> = {}): AgentInfo => ({
   brief: "",
   status: "active",
   full_access: false,
+  account_id: "claude",
   last_run: null,
   worktree: null,
   ...fields,
@@ -179,4 +185,23 @@ describe("goals", () => {
     expect(currentRun(state, "g", null)?.id).toBe("r3");
     expect(currentRun(state, "g", "T2")).toBeUndefined();
   });
+});
+
+it("gives agents without an account of their own the first one, and forgets limits that are over", () => {
+  const week = { runs: 0, unmeasured: 0, input_tokens: 0, output_tokens: 0, cost_usd: null };
+  const account = (id: string, agent_ids: string[], limits: AccountInfo["limits"] = []): AccountInfo => ({ id, provider: "claude", name: id, folder: null, limits, created_at: "", agent_ids, week });
+  const limit = (window: string, resets_at: string | null) => ({ window, blocked: true, used: 1, resets_at, at: "" });
+  const first = account("claude", [], [limit("old", "2026-01-01T00:00:00Z"), limit("new", "2026-01-03T00:00:00Z"), limit("open", null)]);
+  let state = reduce(initialState, { type: "agents", agents: [agent(), agent({ id: "a2" })] });
+  state = reduce(state, { type: "accounts", accounts: [first, account("work", ["a2"])] });
+  expect(state.agents?.map(({ account_id }) => account_id)).toEqual(["claude", "work"]);
+  const now = Date.parse("2026-01-02T00:00:00Z");
+  expect(currentLimits(first, now).map(({ window }) => window)).toEqual(["new", "open"]);
+  expect(first.limits.map((each) => limitHolds(each, now))).toEqual([false, true, true]);
+});
+
+it("never shows usage that was not reported as zero", () => {
+  const week = { runs: 3, unmeasured: 1, input_tokens: 1_200, output_tokens: 30, cost_usd: null };
+  expect(describeUsage(week).join("; ")).toMatch(/^3 runs; 1\.2K tokens read, 30 written; 1 of them gave no token count, so this is incomplete$/);
+  expect(describeUsage({ ...week, runs: 1, unmeasured: 1 })).toEqual(["1 run", "No token count was reported, so this is incomplete"]);
 });

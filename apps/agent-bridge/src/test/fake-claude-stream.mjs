@@ -17,6 +17,12 @@ if (args.includes("--help")) {
   writeSync(1, process.env.FAKE_CLAUDE_HELP ?? "");
   process.exit(0);
 }
+if (args[0] === "auth") {
+  log({ args, folder: process.env.CLAUDE_CONFIG_DIR, key: process.env.ANTHROPIC_API_KEY });
+  const loggedIn = !process.env.CLAUDE_CONFIG_DIR;
+  writeSync(1, JSON.stringify(loggedIn ? { loggedIn, email: "me@example.com", subscriptionType: "pro" } : { loggedIn, authMethod: "none" }));
+  process.exit(loggedIn ? 0 : 1);
+}
 log({ args, sheetToken: process.env.ADMIN_OAUTH_REFRESH_TOKEN });
 
 const print = (message) => writeSync(1, `${JSON.stringify(message)}\n`);
@@ -28,6 +34,7 @@ const result = (extra = {}) =>
     result: "All good.",
     terminal_reason: "completed",
     total_cost_usd: 0.01,
+    usage: { input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 100, output_tokens: 7 },
     permission_denials: denials,
     ...extra,
   });
@@ -175,6 +182,7 @@ function printEvents() {
   const limit = (info) => print({ type: "rate_limit_event", rate_limit_info: info });
   limit({ status: "allowed", resetsAt: 1798517400, rateLimitType: "five_hour", unifiedWindows: windows });
   limit({ status: "rejected", rateLimitType: "new_window", unifiedWindows: windows });
+  limit({ status: "rejected", rateLimitType: "paid", overageStatus: "allowed", isUsingOverage: true });
 }
 
 if (process.env.FAKE_CLAUDE_CLOSED_STDIN) {

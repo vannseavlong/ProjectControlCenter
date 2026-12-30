@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { join } from "node:path";
 import { prepareDeviceTables } from "@pcc/db";
 import { openLocalDb, type LocalDb } from "@pcc/local-db";
-import type { Goal } from "@pcc/protocol";
+import type { Goal, ProviderId } from "@pcc/protocol";
 import type { Agent } from "@pcc/types";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createFakeSheet } from "@pcc/db/testing";
@@ -12,28 +12,34 @@ import { checkPlan } from "./goals";
 import { Presence } from "./presence";
 import type { Provider, TurnOptions, TurnResult } from "./provider";
 import { Runtime } from "./runtime";
+import { NO_USAGE } from "./turn-process";
 
 const { tabs, install } = createFakeSheet();
 const AGENTS = ["_id", "agent_name", "local_project_path", "brief", "status", "last_active", "claude_session_id", "device_id", "full_access"];
 
 interface FakeTurn {
+  provider: ProviderId;
   options: TurnOptions;
   over: boolean;
   end(result?: Partial<TurnResult>): void;
 }
 let turns: FakeTurn[];
-const provider: Provider = {
-  id: "fake",
+const fake = (id: ProviderId): Provider => ({
+  id,
   verify: async () => {},
+  signInCommand: (folder) => `sign in ${folder}`,
+  whoIsSignedIn: async () => ({ signed_in: true, detail: "max" }),
+  signOut: async () => {},
   startTurn(options) {
     let resolve!: (result: TurnResult) => void;
     const done = new Promise<TurnResult>((r) => (resolve = r));
     const turn: FakeTurn = {
+      provider: id,
       options,
       over: false,
       end(result) {
         turn.over = true;
-        resolve({ outcome: "done", text: "All good.", denied: [], exitCode: 0, costUsd: null, ...result });
+        resolve({ outcome: "done", text: "All good.", denied: [], exitCode: 0, usage: NO_USAGE, ...result });
       },
     };
     turns.push(turn);
@@ -41,7 +47,7 @@ const provider: Provider = {
     const stop = () => turn.end({ outcome: "stopped", text: "stopped" });
     return { done, answer: () => {}, stop, kill: stop };
   },
-};
+});
 
 let db: LocalDb;
 let runtime: Runtime;
@@ -50,11 +56,12 @@ const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, 
 const newRuntime = () =>
   new Runtime({
     db,
-    provider,
+    providers: { claude: fake("claude"), codex: fake("codex") },
     presence: new Presence({ device_id: "mac", name: "mac", platform: "darwin" }),
     deviceId: "mac",
     publish: () => {},
     publishGoal: () => {},
+    publishAccounts: () => {},
     onFree: () => {},
   });
 
@@ -277,7 +284,15 @@ it("pauses at a usage limit and when an agent fails, and goes on when told to", 
   await runtime.poll();
   expect(turns.every(({ over }) => over)).toBe(true);
   runtime.goals.resume(goal.id);
+  await runtime.poll(); // Still at the limit, so it is paused again instead of waiting in silence.
+  expect(goalNow(goal.id)).toMatchObject({ status: "paused", note: expect.stringMatching(/usage limit/) });
+
+  const codex = await runtime.accounts.add("codex", "Work");
+  await runtime.useAccount("ada", codex.id, "");
+  runtime.goals.resume(goal.id);
   const again = await until(() => open("T1"));
+  expect(again).toMatchObject({ provider: "codex", options: { accountFolder: codex.folder, resumeSessionId: undefined, fullAccess: false } });
+  expect(again.options.prompt).toMatch(/^You take over[\s\S]*Limit reached[\s\S]*half\.txt[\s\S]*Your task: Do a/);
   expect(again.options.cwd).toBe(turn.options.cwd);
   expect(existsSync(join(again.options.cwd, "half.txt"))).toBe(true);
 }, 20_000);

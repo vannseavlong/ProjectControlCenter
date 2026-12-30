@@ -4,7 +4,7 @@
  */
 
 /** Goes up when a client needs something an older runtime does not have. Runtimes before 2 don't report it. */
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 /** `interrupted`: the runtime itself went away. */
 export type EndedStatus = "done" | "failed" | "stopped" | "interrupted";
@@ -23,6 +23,12 @@ export interface Run {
   instruction: string;
   cwd: string;
   session_id: string | null;
+  /** The account it ran on. Null while queued, and for runs from before there were accounts. */
+  account_id: string | null;
+  /** What the vendor reported when it ended, null when it did not. The cost is at list prices, not what a plan costs. */
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cost_usd: number | null;
   status: RunStatus;
   result: string | null;
   /** ISO times. While `queued`, when it was sent. */
@@ -44,6 +50,61 @@ export interface Approval {
   status: ApprovalStatus;
   created_at: string;
   answered_at: string | null;
+}
+
+export type ProviderId = "claude" | "codex";
+
+/** The last report about one usage window of an account. Out of date once `resets_at` has passed. */
+export interface AccountLimit {
+  window: string | null;
+  blocked: boolean;
+  /** 0 to 1. */
+  used: number | null;
+  resets_at: string | null;
+  /** When it was reported. */
+  at: string;
+}
+
+/** A login at a vendor. The login itself stays with the vendor's own program. */
+export interface Account {
+  id: string;
+  provider: ProviderId;
+  name: string;
+  /** Where the vendor's program keeps this login and its conversations. Null: its usual place. */
+  folder: string | null;
+  limits: AccountLimit[];
+  created_at: string;
+}
+
+export interface AccountInfo extends Account {
+  /** Agents of this computer that were given this account by hand. The first account also has all others. */
+  agent_ids: string[];
+  /** Runs that ended in the last 7 days. */
+  week: {
+    runs: number;
+    /** How many of them reported no tokens, so the sums are too low. */
+    unmeasured: number;
+    input_tokens: number;
+    output_tokens: number;
+    /** Null when no run reported a cost. */
+    cost_usd: number | null;
+  };
+}
+
+/** What another account would be told, and the last run it covers. */
+export interface Handoff {
+  text: string;
+  last_run_id: string | null;
+}
+
+export interface AccountCheck {
+  /** Null when it could not be found out, `problem` says why. */
+  signed_in: boolean | null;
+  /** Who is signed in, or the plan, as the vendor's program says it. */
+  detail: string | null;
+  problem: string | null;
+  /** For the owner's terminal. */
+  sign_in_command: string;
 }
 
 /** What an agent does during a run, in the words of no particular vendor. */
@@ -80,6 +141,7 @@ export interface AgentInfo {
   /** Only an `active` agent takes messages. */
   status: "active" | "paused" | "fired";
   full_access: boolean;
+  account_id: string;
   last_run: Run | null;
   /** Its own copy of the project, when it has one. It then works there and not in `folder`. */
   worktree: Worktree | null;
@@ -269,6 +331,22 @@ export interface RuntimeMethods {
   "tasks.accept": { params: { goal_id: string; task_id: string }; result: Goal };
   /** Stops every agent on this computer, takes back what is queued, and pauses every goal. */
   "stop_all": { params: Record<string, never>; result: true };
+  /** Oldest first. The first is the login that was there before, and can't be removed. */
+  "accounts.list": { params: Record<string, never>; result: AccountInfo[] };
+  /** Makes the place for a login. The owner signs in with the vendor's own program. */
+  "accounts.add": { params: { provider: ProviderId; name: string }; result: AccountInfo };
+  "accounts.check": { params: { account_id: string }; result: AccountCheck };
+  /** Signs out and forgets it. Refused while an agent uses it. `folder` stays, with its conversations. */
+  "accounts.remove": { params: { account_id: string }; result: { folder: string } };
+  /** The owner says a reached limit no longer holds. */
+  "accounts.unblock": { params: { account_id: string }; result: true };
+  /** What another account would be told about the agent's conversation so far. Empty when there is none. */
+  "agents.handoff": { params: { agent_id: string }; result: Handoff };
+  /**
+   * From the next message on. Conversations don't move between accounts, so `handoff` opens a new one. Refused when the
+   * agent has worked since `last_run_id`.
+   */
+  "agents.use_account": { params: { agent_id: string; account_id: string; handoff: string; last_run_id?: string | null }; result: true };
   "changes.list": { params: { agent_id: string }; result: Changes };
   /** `path` as in `ChangedFile`. */
   "changes.diff": { params: { agent_id: string; path: string }; result: TextView };
@@ -293,7 +371,7 @@ export type RuntimeResponse<M extends RuntimeMethod = RuntimeMethod> =
   | { id: number; result: RuntimeMethods[M]["result"] }
   | { id: number; error: string };
 
-export type RuntimePush = { event: RunEventRecord } | { goal: Goal };
+export type RuntimePush = { event: RunEventRecord } | { goal: Goal } | { accounts: AccountInfo[] };
 
 /** What the runtime offers to the socket server. */
 export type RuntimeHandlers = {

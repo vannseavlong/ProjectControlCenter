@@ -4,6 +4,7 @@ import { openLocalDb, type LocalDb } from "@pcc/local-db";
 import { PROTOCOL_VERSION } from "@pcc/protocol";
 import { listChanges, showDiff } from "./changes";
 import { claudeProvider } from "./claude-provider";
+import { codexProvider } from "./codex-provider";
 import { config } from "./config";
 import { acquireDeviceLock, devicePlatform, loadDeviceId } from "./device";
 import { listFolder, readText } from "./files";
@@ -123,9 +124,10 @@ async function main(): Promise<void> {
     db,
     presence,
     deviceId,
-    provider: claudeProvider,
+    providers: { claude: claudeProvider, codex: codexProvider },
     publish: (record) => api?.publish(record),
     publishGoal: (goal) => api?.publishGoal(goal),
+    publishAccounts: (accounts) => api?.publishAccounts(accounts),
     onFree: interrupt,
   });
   const running = runtime;
@@ -166,6 +168,13 @@ async function main(): Promise<void> {
       "tasks.retry": ({ goal_id, task_id }) => running.goals.retry(goal_id, task_id),
       "tasks.accept": ({ goal_id, task_id }) => running.goals.accept(goal_id, task_id),
       stop_all: () => running.stopAll(),
+      "accounts.list": () => running.accounts.list(),
+      "accounts.add": ({ provider, name }) => running.accounts.add(provider, name),
+      "accounts.check": ({ account_id }) => running.accounts.check(account_id),
+      "accounts.remove": ({ account_id }) => running.removeAccount(account_id),
+      "accounts.unblock": ({ account_id }) => running.unblockAccount(account_id),
+      "agents.handoff": ({ agent_id }) => running.handoff(agent_id),
+      "agents.use_account": ({ agent_id, account_id, handoff, last_run_id }) => running.useAccount(agent_id, account_id, handoff, last_run_id),
       "changes.list": async ({ agent_id }) => {
         const { cwd, worktree } = await running.workspace(agent_id);
         return listChanges(cwd, worktree);

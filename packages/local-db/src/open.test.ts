@@ -74,15 +74,29 @@ describe("file", () => {
 
   it("keeps a copy from before an update", () => {
     const old = join(folder, "old.db");
-    openLocalDb(old).close();
+    const before = openLocalDb(old);
+    for (const [agent_id, instruction, session] of [["a1", "old", "s1"], ["a2", "other", "s3"], ["a1", "new", "s2"]] as const) {
+      const { id } = before.createRun({ agent_id, agent_name: "Ada", command_id: null, instruction, cwd: "/work" });
+      before.setRunSession(id, session);
+      before.endRun(id, { status: "done", result: "ok" });
+    }
+    before.close();
     const raw = new Database(old);
-    raw.exec(`DROP TABLE goals; ALTER TABLE runs DROP COLUMN goal_id; ALTER TABLE runs DROP COLUMN task_id;
-      CREATE TABLE note (x); INSERT INTO note VALUES (7)`);
-    raw.pragma("user_version = 2");
+    raw.exec(`DROP TABLE placements; DROP TABLE accounts; DROP INDEX runs_by_session; ALTER TABLE sessions DROP COLUMN after_run;
+      ALTER TABLE runs DROP COLUMN account_id; ALTER TABLE runs DROP COLUMN input_tokens;
+      ALTER TABLE runs DROP COLUMN output_tokens; ALTER TABLE runs DROP COLUMN cost_usd;
+      INSERT INTO sessions VALUES ('a1', 's2'), ('a2', ''); CREATE TABLE note (x); INSERT INTO note VALUES (7)`);
+    raw.pragma("user_version = 3");
     raw.close();
-    openLocalDb(old).close();
-    const copy = new Database(join(folder, "backups", "before-version-3.db"), { readonly: true });
-    expect(copy.pragma("user_version", { simple: true })).toBe(2);
+    const updated = openLocalDb(old);
+    expect(updated.getSession("a1")).toBe("s2");
+    // Only what belongs to the conversation that goes on.
+    expect(updated.conversation("a1", 9).map(({ instruction }) => instruction)).toEqual(["new"]);
+    expect(updated.conversation("a2", 9)).toEqual([]);
+    expect(updated.listAccounts()).toMatchObject([{ id: "claude", provider: "claude", folder: null, limits: [] }]);
+    updated.close();
+    const copy = new Database(join(folder, "backups", "before-version-4.db"), { readonly: true });
+    expect(copy.pragma("user_version", { simple: true })).toBe(3);
     expect(copy.prepare("SELECT x FROM note").get()).toEqual({ x: 7 });
     copy.close();
   });

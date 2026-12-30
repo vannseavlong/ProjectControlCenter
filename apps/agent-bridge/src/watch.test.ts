@@ -10,6 +10,7 @@ const run: Run = {
   instruction: "fix it",
   cwd: "/work",
   session_id: null,
+  account_id: null, input_tokens: null, output_tokens: null, cost_usd: null,
   status: "running",
   result: null,
   started_at: "2026-01-01T00:00:00.000Z",

@@ -1,7 +1,8 @@
-import type { AgentInfo } from "@pcc/protocol";
+import type { AccountInfo, AgentInfo } from "@pcc/protocol";
 import { Button, cn, StatusDot } from "@pcc/ui";
 import { RefreshCw, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { AccountsPane } from "./components/AccountsPane";
 import { AgentCard } from "./components/AgentCard";
 import { AgentPane, type AgentView } from "./components/AgentPane";
 import { Approvals } from "./components/Approvals";
@@ -10,8 +11,8 @@ import { NewGoal } from "./components/NewGoal";
 import { PortalLink } from "./components/PortalLink";
 import { Sidebar } from "./components/Sidebar";
 import { StartRuntime } from "./components/StartRuntime";
-import { describeLimit, errorText, STATE_TONE, timeAgo } from "./lib/format";
-import { agentState, goalNeedsOwner, isOver, knownAgents, openApprovals, type Limit } from "./lib/state";
+import { describeLimit, errorText, resetText, STATE_TONE, timeAgo } from "./lib/format";
+import { agentState, currentLimits, goalNeedsOwner, isOver, knownAgents, limitHolds, openApprovals } from "./lib/state";
 import { useRuntime, type Runtime } from "./lib/useRuntime";
 
 function useNow(): number {
@@ -32,6 +33,7 @@ export function App() {
   const [selected, setSelected] = useState<string | null>(null);
   /** The goal on screen, or "new" for the form. */
   const [goalId, setGoalId] = useState<string | null>(null);
+  const [showAccounts, setShowAccounts] = useState(false);
   /** Unsent messages by agent, goal, or "new". */
   const [texts, setTexts] = useState<Record<string, string>>({});
 
@@ -45,13 +47,20 @@ export function App() {
   const setText = (agentId: string) => (text: string) => setTexts((all) => ({ ...all, [agentId]: text }));
 
   function openGoal(id: string) {
+    setShowAccounts(false);
     setSelected(null);
     setGoalId(id);
   }
   function open(agentId: string | null) {
+    setShowAccounts(false);
     setGoalId(null);
     setSelected(agentId);
     if (agentId) setTabs((ids) => (ids.includes(agentId) ? ids : [...ids, agentId]));
+  }
+  function openAccounts() {
+    setGoalId(null);
+    setSelected(null);
+    setShowAccounts(true);
   }
   function close(agentId: string) {
     setTabs((ids) => ids.filter((id) => id !== agentId));
@@ -71,11 +80,13 @@ export function App() {
     <div className="starfield-backdrop grid h-full grid-cols-[15rem_minmax(0,1fr)_21rem] grid-rows-[auto_minmax(0,1fr)_auto]">
       <TopBar runtime={runtime} />
       <aside className="row-span-2 flex min-h-0 flex-col border-r border-border bg-sidebar/80">
-        <Sidebar agents={agents} state={state} selected={current?.id ?? null} onSelect={open} goal={goalId} onGoal={openGoal} />
+        <Sidebar agents={agents} state={state} selected={current?.id ?? null} onSelect={open} goal={goalId} onGoal={openGoal} accounts={showAccounts} onAccounts={openAccounts} />
       </aside>
       <main className="min-h-0 overflow-hidden">
         {!online ? (
           <StartRuntime />
+        ) : showAccounts ? (
+          <AccountsPane accounts={state.accounts} agents={state.agents} call={runtime.call} now={now} />
         ) : goalId === "new" ? (
           <NewGoal agents={agents} text={texts.new ?? ""} onText={setText("new")} call={runtime.call} onCreated={openGoal} />
         ) : goal ? (
@@ -139,7 +150,7 @@ export function App() {
           online={online}
           now={now}
         />
-        <UsageLimit limit={state.limit} now={now} />
+        <UsageLimits accounts={state.accounts} now={now} onOpen={openAccounts} />
       </aside>
       {tabs.length > 0 ? (<footer className="flex min-h-10 items-center gap-1 overflow-x-auto border-t border-border bg-sidebar/80 px-2" aria-label="Open agents">
         {tabs.map((id) => {
@@ -224,23 +235,28 @@ function TopBar({ runtime: { state, refreshAgents, shutdown, call } }: { runtime
   );
 }
 
-/** Only what the vendor reported during a run, with its age: nobody reports it in between. */
-function UsageLimit({ limit, now }: { limit: Limit | null; now: number }) {
-  const over = limit?.resets_at ? Date.parse(limit.resets_at) <= now : false;
+/** Only what the vendors reported during a run, with its age: nobody reports it in between. */
+function UsageLimits({ accounts, now, onOpen }: { accounts: AccountInfo[]; now: number; onOpen: () => void }) {
+  const known = accounts.flatMap((account) => currentLimits(account, now).map((limit) => ({ account, limit })));
   return (
-    <section aria-label="Usage limit" className="space-y-1 border-t border-border p-4 text-sm">
-      <h2 className="hud-label">Usage limit</h2>
-      {!limit || over ? (
-        <p className="text-muted-foreground">Not known until an agent works.</p>
-      ) : (
-        <>
-          <p className={limit.blocked ? "text-destructive" : undefined}>{describeLimit(limit)}</p>
+    <section aria-label="Usage limits" className="max-h-60 space-y-2 overflow-y-auto border-t border-border p-4 text-sm">
+      <h2 className="hud-label">Usage limits</h2>
+      {known.length === 0 ? <p className="text-muted-foreground">Not known until an agent works.</p> : null}
+      {known.map(({ account, limit }) => (
+        <div key={`${account.id} ${limit.window}`}>
+          <p className={limitHolds(limit, now) ? "text-destructive" : undefined}>
+            {accounts.length > 1 ? `${account.name}: ` : ""}
+            {describeLimit(limit)}
+          </p>
           <p className="text-xs text-muted-foreground">
             Reported {timeAgo(limit.at, now)}
-            {limit.resets_at ? `, resets ${new Date(limit.resets_at).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}` : ""}
+            {resetText(limit)}
           </p>
-        </>
-      )}
+        </div>
+      ))}
+      <Button variant="ghost" className="-ml-2 h-7 px-2 text-xs" onClick={onOpen}>
+        Manage accounts
+      </Button>
     </section>
   );
 }

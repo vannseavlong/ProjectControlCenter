@@ -1,4 +1,4 @@
-import type { AgentEvent, Goal, Run, Task } from "@pcc/protocol";
+import type { AccountInfo, AccountLimit, Goal, ProviderId, Run, Task } from "@pcc/protocol";
 import type { StatusDotTone } from "@pcc/ui";
 import type { AgentState } from "./state";
 
@@ -91,7 +91,24 @@ export const toolLabel = (tool: string): string => GOAL_TOOLS[tool] ?? tool;
 
 const WINDOW_LABEL: Record<string, string> = { five_hour: "5-hour", seven_day: "Weekly" };
 
-export function describeLimit(limit: Extract<AgentEvent, { type: "limit" }>): string {
+export const PROVIDER_LABEL: Record<ProviderId, string> = { claude: "Claude", codex: "Codex" };
+
+export const resetText = ({ resets_at }: AccountLimit): string =>
+  resets_at ? `, resets ${new Date(resets_at).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}` : "";
+
+const count = (value: number) => new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(value);
+
+/** One line each. What was not reported is said, never shown as zero. */
+export function describeUsage({ runs, unmeasured, input_tokens, output_tokens, cost_usd }: AccountInfo["week"]): string[] {
+  if (runs === 0) return ["No runs."];
+  const lines = [`${runs} run${runs === 1 ? "" : "s"}`];
+  if (unmeasured < runs) lines.push(`${count(input_tokens)} tokens read, ${count(output_tokens)} written`);
+  if (cost_usd !== null) lines.push(`$${cost_usd.toFixed(2)} at list prices, not what a plan costs`);
+  if (unmeasured > 0) lines.push(`${unmeasured === runs ? "No" : `${unmeasured} of them gave no`} token count${unmeasured === runs ? " was reported" : ""}, so this is incomplete`);
+  return lines;
+}
+
+export function describeLimit(limit: Pick<AccountLimit, "window" | "blocked" | "used">): string {
   const name = `${WINDOW_LABEL[limit.window ?? ""] ?? "Usage"} limit`;
   if (limit.blocked) return `${name} reached`;
   return limit.used === null ? `${name} not reached` : `${name}: ${Math.round(limit.used * 100)}% used`;

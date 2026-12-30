@@ -22,7 +22,7 @@ flowchart TB
     Services["Your backends and frontends"]
     VercelAPI["Vercel API"]
     subgraph local["Each of your computers"]
-        Bridge["agent-bridge daemon"] --> CLI["Claude Code CLI<br/>up to 3 at once"]
+        Bridge["agent-bridge daemon"] --> CLI["Claude Code or Codex<br/>up to 3 at once"]
         Bridge --> Local[("SQLite in ~/.pcc")]
         Desktop["Desktop app (macOS)"] <-->|"private socket, live"| Bridge
     end
@@ -202,6 +202,9 @@ backend does not call it either.
 | Desktop app: conversations, approvals, menu bar, notifications | Built 2026-12-30, macOS only. Used with the production sheet | `apps/desktop` |
 | Own copy of a project per agent: changes, commit, merge | Built 2026-12-30, desktop app only | `apps/agent-bridge/src/worktrees.ts`, `changes.ts` |
 | Goals: a manager agent plans, others work in parallel, the owner merges | Built 2026-12-30, desktop app only | `apps/agent-bridge/src/goals.ts`, `goal-prompts.ts` |
+| Several accounts per computer, waiting at a usage limit, handoff between accounts | Built 2026-12-30, desktop app only | `apps/agent-bridge/src/accounts.ts`, `handoff.ts` |
+| Codex agents | Built 2026-12-30 against Codex 0.180.0 with a simulated model. Never used with a real OpenAI account | `apps/agent-bridge/src/codex-provider.ts` |
+| Usage per account, last 7 days | Built 2026-12-30, from what the vendor reports at the end of a run. Runs without a report are counted and named | `accounts.ts`, `packages/local-db` |
 | File viewer and terminal in the desktop app | Built 2026-12-30 | `apps/agent-bridge/src/files.ts`, `apps/desktop/src-tauri/src/terminal.rs` |
 | Sandbox for agents' commands | Built 2026-12-30, not for full access | `apps/agent-bridge/src/sandbox.ts` |
 | Remote terminal | Not built, design only | `Tasks/agent-bridge.md` §7 |

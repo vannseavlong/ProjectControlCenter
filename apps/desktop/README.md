@@ -49,6 +49,22 @@ In a goal, agents always work in the sandbox, also those with full access. A new
 goal. After that, or at your usage limit, **Go on** lets the stopped tasks run again. **Cancel goal** removes the copies, and work that was not merged stays on its branches. After a restart nothing
 runs again by itself: the goal is paused and says what was interrupted.
 
+## Accounts
+
+**Accounts** holds the logins of this computer. The first is the one Claude Code already has.
+
+- **Add** makes an empty place in `~/.pcc/accounts`, and shows the command that signs you in there, in a terminal. The app never
+  sees a password. Accounts and which agent uses which stay on this computer.
+- A new account has none of your own Claude or Codex settings: allowed commands, personal instructions, MCP servers.
+- Choose an agent's account at the top of its conversation, while it does not work. A conversation can't move to another
+  account. The app shows what the new one will be told: messages, answers, the last steps and changed files. You can edit it. It goes to that vendor
+  with your next message.
+- At a usage limit the agent stops and later messages wait, until the limit is over, you change the account, or you press **Try again now**.
+  A goal is paused and says why. Nothing changes accounts by itself: the vendors' limits are meant for ordinary use by one person.
+- Usage is what the vendor reported at the end of each run on this computer. Codex reports no cost, and tokens of its
+  sub-agents are not counted.
+- **Remove** signs out. The folder with its conversations stays until you delete it.
+
 ## Several agents in one project
 
 Two agents never work in the same folder at once. To let them, open an agent, choose **Changes** and **Give it its own
@@ -72,7 +88,7 @@ copy**: a Git worktree in `~/.pcc/worktrees`, on a branch such as `agent/ada`.
 
 Quit it, replace it in Applications and open it. A runtime started by the older version still runs: the app offers to
 stop it, then start the new one. The new version changes the local database, and older versions refuse to open it
-afterwards. A copy from before is `~/.pcc/backups/before-version-3.db`.
+afterwards. A copy from before is `~/.pcc/backups/before-version-4.db`.
 
 ## Good to know
 
@@ -81,7 +97,7 @@ afterwards. A copy from before is `~/.pcc/backups/before-version-3.db`.
 - A message to a busy agent, or to one whose folder is in use, waits. It can be taken back until it starts.
 - Agents and projects are edited in the portal ("Manage agents"). Changes show up within two minutes, or at once with
   the refresh button.
-- The usage limit is shown only after an agent worked, because Claude reports it only then.
+- The usage limit is shown only after an agent worked, because the vendors report it only then.
 
 ## Development
 

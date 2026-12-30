@@ -31,6 +31,7 @@ function start(prompt: string, extra: Partial<TurnOptions> = {}) {
     cancelled: [] as string[],
   };
   const turn: Turn = claudeProvider.startTurn({
+    accountFolder: null,
     cwd: dir,
     prompt,
     fullAccess: false,
@@ -64,7 +65,7 @@ afterEach(() => {
 
 it("runs a turn and reports session, process and answer", async () => {
   const { turn, seen } = start("hello");
-  expect(await turn.done).toEqual({ outcome: "done", text: "All good.", denied: [], exitCode: 0, costUsd: 0.01 });
+  expect(await turn.done).toEqual({ outcome: "done", text: "All good.", denied: [], exitCode: 0, usage: { input_tokens: 130, output_tokens: 7, cost_usd: 0.01 } });
   expect(seen.pids).toHaveLength(1);
   const [args] = launches();
   expect(args!.slice(-2)).toEqual(["--session-id", seen.sessions[0]]);
@@ -270,7 +271,7 @@ it("reports a launch that fails", async () => {
 
 it("shows what a crashed process left behind", async () => {
   const result = await start("CRASH").turn.done;
-  expect(result).toMatchObject({ outcome: "failed", exitCode: 3, costUsd: null });
+  expect(result).toMatchObject({ outcome: "failed", exitCode: 3, usage: { cost_usd: null } });
   expect(result.text).toBe("Segmentation something\n--- stderr ---\nit broke");
 });
 
@@ -294,6 +295,7 @@ it("translates messages and leaves out thinking and the words of subagents", asy
     { type: "tool_result", tool_use_id: "t1", is_error: false, preview: "y".repeat(2000) },
     { type: "limit", blocked: false, window: "five_hour", used: 0.1, resets_at: "2026-12-29T04:10:00.000Z" },
     { type: "limit", blocked: true, window: "new_window", used: null, resets_at: null },
+    { type: "limit", blocked: false, window: "paid", used: null, resets_at: null },
   ]);
 });
 
@@ -323,4 +325,15 @@ it("accepts only a CLI that can ask for approval", async () => {
   await claudeProvider.verify();
   config.claudeBin = join(dir, "missing");
   await expect(claudeProvider.verify()).rejects.toThrow(/ENOENT/);
+});
+
+it("works with the account in its folder and says who is signed in", async () => {
+  vi.stubEnv("ANTHROPIC_API_KEY", "another account");
+  expect(await claudeProvider.whoIsSignedIn(null)).toEqual({ signed_in: true, detail: "me@example.com, pro" });
+  expect(await claudeProvider.whoIsSignedIn("/accounts/work")).toEqual({ signed_in: false, detail: null });
+  expect(logged()).toMatchObject([{ key: "another account" }, { folder: "/accounts/work" }]);
+  expect(logged()[1]).not.toHaveProperty("key");
+  expect(claudeProvider.signInCommand("/it's here")).toBe("CLAUDE_CONFIG_DIR='/it'\\''s here' claude auth login");
+  config.claudeBin = "/nowhere/claude";
+  await expect(claudeProvider.whoIsSignedIn(null)).rejects.toThrow(/ENOENT/);
 });

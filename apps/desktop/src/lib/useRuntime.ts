@@ -57,12 +57,14 @@ export function useRuntime(): Runtime {
       onLost: () => dispatch({ type: "lost" }),
       onEvent: (record) => dispatch({ type: "event", record }),
       onGoal: (goal) => dispatch({ type: "goal", goal }),
+      onAccounts: (accounts) => dispatch({ type: "accounts", accounts }),
       onOpen: async () => {
         try {
           const status = await call("status", {});
           dispatch({ type: "status", status: { ...status, queued: status.queued ?? [] } }); // Older ones have no queue.
           if (!isSupported(status.protocol)) return;
           dispatch({ type: "goals", goals: await call("goals.list", {}) });
+          dispatch({ type: "accounts", accounts: await call("accounts.list", {}) });
           await Promise.all([refreshAgents(), ...status.active.map(({ id }) => loadEvents(id))]);
         } catch {
           // The connection went away again. The client reports that and reconnects.

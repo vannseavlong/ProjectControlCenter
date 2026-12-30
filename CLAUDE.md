@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Project
 
 Project Control Center — a portal that monitors Render backend uptime, Vercel frontend deploy
-status, and manages a roster of Claude Code agents assigned to local projects, with a voice
+status, and manages a roster of coding agents (Claude Code, Codex) assigned to local projects, with a voice
 console to talk to them. Full architecture, data model, and phased build order live in
 [project-control-center-plan.md](./project-control-center-plan.md) — read it before making
 product decisions.

@@ -15,6 +15,7 @@ import { Presence } from "./presence";
 import type { Provider, TurnOptions, TurnResult } from "./provider";
 import { claimNextPending } from "./queue";
 import { Runtime } from "./runtime";
+import { NO_USAGE } from "./turn-process";
 import { sheetCall } from "./sheet-call";
 
 const { tabs, calls, install } = createFakeSheet();
@@ -55,8 +56,11 @@ interface FakeTurn {
 }
 let turns: FakeTurn[];
 const provider: Provider = {
-  id: "fake",
+  id: "claude",
   verify: async () => {},
+  signInCommand: (folder) => `sign in ${folder}`,
+  whoIsSignedIn: async () => ({ signed_in: true, detail: "max" }),
+  signOut: async () => {},
   startTurn(options) {
     let resolve!: (result: TurnResult) => void;
     const done = new Promise<TurnResult>((r) => (resolve = r));
@@ -64,7 +68,7 @@ const provider: Provider = {
       options,
       answers: [],
       stopped: false,
-      end: (result) => resolve({ outcome: "done", text: "All good.", denied: [], exitCode: 0, costUsd: null, ...result }),
+      end: (result) => resolve({ outcome: "done", text: "All good.", denied: [], exitCode: 0, usage: NO_USAGE, ...result }),
     };
     turns.push(turn);
     options.onSession(options.resumeSessionId ?? `session-${turns.length}`);
@@ -107,7 +111,7 @@ beforeEach(async () => {
   events = [];
   db = openLocalDb(join(config.stateDir, "pcc.db"));
   presence = new Presence({ device_id: "mac", name: "mac", platform: "darwin" });
-  runtime = new Runtime({ db, provider, presence, deviceId: "mac", publish: (e) => events.push(e), publishGoal: () => {}, onFree: () => {} });
+  runtime = new Runtime({ db, providers: { claude: provider, codex: provider }, presence, deviceId: "mac", publish: (e) => events.push(e), publishGoal: () => {}, publishAccounts: () => {}, onFree: () => {} });
 });
 afterEach(async () => {
   runtime.kill();
@@ -312,7 +316,7 @@ it.each(["in_progress", "pending"])("sends a result again that a late request un
   await poll();
   expect(cell("command_queue", "c1", "result")).toBe("All good.");
   setStatus("c1", status);
-  runtime = new Runtime({ db, provider, presence, deviceId: "mac", publish: () => {}, publishGoal: () => {}, onFree: () => {} });
+  runtime = new Runtime({ db, providers: { claude: provider, codex: provider }, presence, deviceId: "mac", publish: () => {}, publishGoal: () => {}, publishAccounts: () => {}, onFree: () => {} });
   await poll();
   await poll();
   expect(cell("command_queue", "c1", "status")).toBe("done");

@@ -1,12 +1,13 @@
-import { execFile, spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
 import type { AgentEvent, Decision } from "@pcc/protocol";
 import { config } from "./config";
 import { logger } from "./logger";
-import { agentEnv, agentSettings, TOOL_SERVER } from "./sandbox";
 import type { Provider, Turn, TurnOptions, TurnResult, TurnTool } from "./provider";
+import { agentSettings, providerEnv, TOOL_SERVER } from "./sandbox";
+import { escalate, failure, isoTime, keepAwake, lineReader, record, runVendor, safely, shellQuote, signalGroup, stoppedText, WorkClock, type EndReason, type Json } from "./turn-process";
 
 /*
  * One turn of Claude Code over its stream-json protocol. Checked against the real CLI, 2.1.358:
@@ -19,8 +20,6 @@ import type { Provider, Turn, TurnOptions, TurnResult, TurnTool } from "./provid
  * - `--resume` with an unknown id gives only an error result with `startup_failure_reason`.
  */
 
-type Json = Record<string, unknown>;
-type EndReason = "stopped" | "timeout";
 type LaunchResult = TurnResult & { sessionMissing: boolean };
 
 const INITIALIZE = "initialize";
@@ -37,7 +36,26 @@ const NEEDED_FLAGS = [
   "--settings",
 ];
 
-export const claudeProvider: Provider = { id: "claude", verify, startTurn };
+export const claudeProvider: Provider = {
+  id: "claude",
+  verify,
+  startTurn,
+  signInCommand: (folder) => `${folder ? `CLAUDE_CONFIG_DIR=${shellQuote(folder)} ` : ""}claude auth login`,
+  async whoIsSignedIn(folder) {
+    // It exits with 1 when nobody is signed in, and still prints the answer.
+    const stdout = await runVendor(config.claudeBin, ["auth", "status", "--json"], providerEnv("claude", folder)).catch(
+      (err: { stdout?: string }) => {
+        if (err.stdout?.trim()) return err.stdout;
+        throw err;
+      },
+    );
+    const status = record(JSON.parse(stdout));
+    if (typeof status.loggedIn !== "boolean") throw new Error("Claude Code gave no answer about its login.");
+    const parts = [status.email, status.subscriptionType ?? status.authMethod].filter((part) => typeof part === "string" && part);
+    return { signed_in: status.loggedIn, detail: status.loggedIn ? parts.join(", ") || null : null };
+  },
+  signOut: async (folder) => void (await runVendor(config.claudeBin, ["auth", "logout"], providerEnv("claude", folder))),
+};
 
 /** Older versions can't ask for approval over stdin. Without that no agent may start. */
 async function verify(): Promise<void> {
@@ -100,7 +118,7 @@ class Launch {
   private readonly denied = new Set<string>();
   /** Tool uses nobody decided on. The CLI lists them as denied. */
   private readonly undecided = new Set<unknown>();
-  private signalTimers: NodeJS.Timeout[] = [];
+  private callOff: () => void = () => {};
   private outputTimer: NodeJS.Timeout | undefined;
   private endReason: EndReason | null = null;
   private result: Json | null = null;
@@ -118,7 +136,7 @@ class Launch {
   ) {
     this.child = spawn(config.claudeBin, cliArgs(options, sessionArgs), {
       cwd: options.cwd,
-      env: agentEnv(),
+      env: providerEnv("claude", options.accountFolder),
       stdio: "pipe",
       // Own process group, so Ctrl-C in the bridge's terminal doesn't also cut off the agent.
       detached: process.platform !== "win32",
@@ -200,7 +218,7 @@ class Launch {
     child.on("exit", (exitCode) => {
       this.exited = true;
       this.clock.pause();
-      this.clearSignalTimers();
+      this.callOff();
       this.cancelApprovals();
       this.outputTimer = setTimeout(() => finish(exitCode), config.outputGraceMs);
     });
@@ -211,7 +229,7 @@ class Launch {
     if (this.settled) return;
     this.settled = true;
     this.clock.pause();
-    this.clearSignalTimers();
+    this.callOff();
     clearTimeout(this.outputTimer);
     this.child.stdin.destroy();
     this.child.stdout.destroy();
@@ -347,22 +365,9 @@ class Launch {
     if (!this.exited) this.escalate();
   }
 
-  /** SIGINT first: it ends the turn properly. The others are for a process that doesn't react. */
   private escalate(): void {
-    this.clearSignalTimers();
-    this.signalTimers = (["SIGINT", "SIGTERM", "SIGKILL"] as const).map((signal, step) =>
-      setTimeout(
-        () => {
-          if (signal === "SIGKILL") signalGroup(this.child, signal);
-          else this.child.kill(signal);
-        },
-        (step + 1) * config.killGraceMs,
-      ),
-    );
-  }
-
-  private clearSignalTimers(): void {
-    this.signalTimers.forEach(clearTimeout);
+    this.callOff();
+    this.callOff = escalate(this.child);
   }
 
   private reply(requestId: string, response: Json): void {
@@ -376,10 +381,15 @@ class Launch {
   private outcome(exitCode: number | null): LaunchResult {
     const { result, endReason } = this;
     const cost = result?.total_cost_usd;
+    const tokens = record(result?.usage);
     const base = {
       denied: this.allDenied(),
       exitCode,
-      costUsd: typeof cost === "number" ? cost : null,
+      usage: {
+        input_tokens: sum(tokens.input_tokens, tokens.cache_creation_input_tokens, tokens.cache_read_input_tokens),
+        output_tokens: sum(tokens.output_tokens),
+        cost_usd: typeof cost === "number" ? cost : null,
+      },
       sessionMissing: this.sessionMissing(exitCode),
     };
     if (result && endedNormally(result)) {
@@ -416,32 +426,6 @@ class Launch {
   }
 }
 
-/** Counts working time only. */
-class WorkClock {
-  private timer: NodeJS.Timeout | undefined;
-  private startedAt = 0;
-
-  constructor(
-    private leftMs: number,
-    private readonly onEnd: () => void,
-  ) {
-    this.start();
-  }
-
-  start(): void {
-    if (this.timer) return;
-    this.startedAt = performance.now();
-    this.timer = setTimeout(this.onEnd, Math.max(0, this.leftMs));
-  }
-
-  pause(): void {
-    if (!this.timer) return;
-    clearTimeout(this.timer);
-    this.timer = undefined;
-    this.leftMs -= performance.now() - this.startedAt;
-  }
-}
-
 function cliArgs(options: TurnOptions, sessionArgs: string[]): string[] {
   const { cwd, fullAccess, readOnly = false, protect, tools, budgetUsd } = options;
   const settings = agentSettings({ cwd, readOnly, protect, hasTools: !!tools });
@@ -460,17 +444,6 @@ function cliArgs(options: TurnOptions, sessionArgs: string[]): string[] {
     ...permissionArgs,
     ...sessionArgs,
   ];
-}
-
-/** Turns chunks into lines. A chunk can end inside a line or a character. `null` is the end. */
-function lineReader(onLine: (line: string) => void): (chunk: Buffer | null) => void {
-  const decoder = new StringDecoder("utf8");
-  let rest = "";
-  return (chunk) => {
-    const lines = (rest + (chunk ? decoder.write(chunk) : decoder.end())).split("\n");
-    rest = chunk ? lines.pop()! : "";
-    lines.forEach(onLine);
-  };
 }
 
 function toEvents(message: Json): AgentEvent[] {
@@ -524,17 +497,12 @@ function limitEvent(info: Json): AgentEvent {
   const used = window ? record(record(info.unifiedWindows)[window]).utilization : null;
   return {
     type: "limit",
-    blocked: info.status === "rejected",
+    // With extra usage bought, it goes on after the limit.
+    blocked: info.status === "rejected" && info.isUsingOverage !== true && !String(info.overageStatus).startsWith("allowed"),
     window,
     used: typeof used === "number" ? used : null,
     resets_at: isoTime(info.resetsAt),
   };
-}
-
-function isoTime(epochSeconds: unknown): string | null {
-  if (typeof epochSeconds !== "number") return null;
-  const date = new Date(epochSeconds * 1000);
-  return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
 /**
@@ -569,50 +537,14 @@ const resultText = (result: Json) =>
 const resultErrors = (result: Json) =>
   Array.isArray(result.errors) ? result.errors.map(String).join("\n").trim() : "";
 
-function stoppedText(reason: EndReason, timeoutMs: number): string {
-  const why = reason === "timeout" ? `after the ${Math.max(1, Math.round(timeoutMs / 60_000))}-minute limit` : "by you";
-  return `Stopped ${why}, so this may be partly done. The conversation is kept: send "continue" to go on.`;
-}
-
-const failure = (text: string): TurnResult => ({ outcome: "failed", text, denied: [], exitCode: null, costUsd: null });
+/** Null without the first: then nothing was reported. */
+const sum = (first: unknown, ...more: unknown[]): number | null =>
+  typeof first !== "number" ? null : more.reduce<number>((total, next) => total + (typeof next === "number" ? next : 0), first);
 
 const launchError = (cwd: string, err: unknown) =>
   `Failed to launch "${config.claudeBin}" in ${cwd}: ${err instanceof Error ? err.message : String(err)}`;
 
-function record(value: unknown): Json {
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Json) : {};
-}
-
 function contentBlocks(message: Json): Json[] {
   const { content } = record(message.message);
   return Array.isArray(content) ? content.map(record) : [];
-}
-
-/** An error in a callback must not cost the turn. */
-function safely(name: string, callback: () => void): boolean {
-  try {
-    callback();
-    return true;
-  } catch (err) {
-    logger.error("turn callback failed", { callback: name, error: err instanceof Error ? err.message : String(err) });
-    return false;
-  }
-}
-
-/** A sleeping Mac freezes the run until its time limit. This stops idle sleep, not closing the lid. */
-function keepAwake(pid: number): void {
-  if (process.platform !== "darwin") return;
-  // -w ends it together with the run.
-  const caffeinate = spawn("/usr/bin/caffeinate", ["-i", "-w", String(pid)], { stdio: "ignore" });
-  caffeinate.on("error", (err) => logger.warn("could not keep the computer awake", { error: err.message }));
-}
-
-function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
-  if (child.pid === undefined) return;
-  try {
-    if (process.platform === "win32") child.kill(signal);
-    else process.kill(-child.pid, signal);
-  } catch {
-    // Already gone.
-  }
 }

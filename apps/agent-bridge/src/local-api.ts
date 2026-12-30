@@ -2,6 +2,7 @@ import { chmodSync, lstatSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import type {
+  AccountInfo,
   Goal,
   RunEventRecord,
   RuntimeHandlers,
@@ -19,6 +20,7 @@ const CLOSE_GRACE_MS = 500;
 export interface LocalApi {
   publish(record: RunEventRecord): void;
   publishGoal(goal: Goal): void;
+  publishAccounts(accounts: AccountInfo[]): void;
   close(): Promise<void>;
 }
 
@@ -100,6 +102,22 @@ const readParams: { [M in RuntimeMethod]: (fields: Fields) => RuntimeMethods[M][
   "tasks.retry": (fields) => ({ goal_id: text(fields, "goal_id"), task_id: text(fields, "task_id") }),
   "tasks.accept": (fields) => ({ goal_id: text(fields, "goal_id"), task_id: text(fields, "task_id") }),
   stop_all: () => ({}),
+  "accounts.list": () => ({}),
+  "accounts.add": (fields) => {
+    const { provider } = fields;
+    if (provider !== "claude" && provider !== "codex") throw new Error('"provider" must be "claude" or "codex"');
+    return { provider, name: text(fields, "name") };
+  },
+  "accounts.check": (fields) => ({ account_id: text(fields, "account_id") }),
+  "accounts.remove": (fields) => ({ account_id: text(fields, "account_id") }),
+  "accounts.unblock": (fields) => ({ account_id: text(fields, "account_id") }),
+  "agents.handoff": (fields) => ({ agent_id: text(fields, "agent_id") }),
+  "agents.use_account": (fields) => ({
+    agent_id: text(fields, "agent_id"),
+    account_id: text(fields, "account_id"),
+    handoff: fields.handoff === "" ? "" : text(fields, "handoff"),
+    last_run_id: fields.last_run_id === null || fields.last_run_id === undefined ? fields.last_run_id : text(fields, "last_run_id"),
+  }),
   "changes.list": (fields) => ({ agent_id: text(fields, "agent_id") }),
   "changes.diff": (fields) => ({ agent_id: text(fields, "agent_id"), path: text(fields, "path") }),
   "files.list": (fields) => ({ agent_id: text(fields, "agent_id"), path: fields.path === "" ? "" : text(fields, "path") }),
@@ -216,6 +234,7 @@ export async function startLocalApi(path: string, handlers: RuntimeHandlers): Pr
   return {
     publish: (record) => push({ event: record }),
     publishGoal: (goal) => push({ goal }),
+    publishAccounts: (accounts) => push({ accounts }),
     close() {
       closing = true;
       return new Promise((resolve) => {

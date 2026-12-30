@@ -6,7 +6,7 @@ let onLine: (connection: number, line: string) => void;
 let onClosed: (connection: number) => void;
 let sent: { id: number; method: string }[];
 let connections: number;
-const listener = { onOpen: vi.fn(), onLost: vi.fn(), onEvent: vi.fn(), onGoal: vi.fn() };
+const listener = { onOpen: vi.fn(), onLost: vi.fn(), onEvent: vi.fn(), onGoal: vi.fn(), onAccounts: vi.fn() };
 const shell = {
   connect: vi.fn(async () => ++connections),
   sendLine: vi.fn(async (line: string) => {

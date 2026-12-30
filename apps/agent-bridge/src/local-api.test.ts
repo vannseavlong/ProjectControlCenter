@@ -23,6 +23,13 @@ const handlers = {
   "goals.diff": vi.fn<RuntimeHandlers["goals.diff"]>(),
   "tasks.retry": vi.fn<RuntimeHandlers["tasks.retry"]>(),
   "tasks.accept": vi.fn<RuntimeHandlers["tasks.accept"]>(),
+  "accounts.list": vi.fn<RuntimeHandlers["accounts.list"]>(),
+  "accounts.add": vi.fn<RuntimeHandlers["accounts.add"]>(),
+  "accounts.check": vi.fn<RuntimeHandlers["accounts.check"]>(),
+  "accounts.remove": vi.fn<RuntimeHandlers["accounts.remove"]>(),
+  "accounts.unblock": vi.fn<RuntimeHandlers["accounts.unblock"]>(),
+  "agents.handoff": vi.fn<RuntimeHandlers["agents.handoff"]>(),
+  "agents.use_account": vi.fn<RuntimeHandlers["agents.use_account"]>(),
   "stop_all": vi.fn<RuntimeHandlers["stop_all"]>(),
   "worktrees.create": vi.fn<RuntimeHandlers["worktrees.create"]>(),
   "worktrees.remove": vi.fn<RuntimeHandlers["worktrees.remove"]>(),
@@ -244,7 +251,7 @@ describe("socket", () => {
     expect(client.received).toEqual([{ id: 1, result: true }, { event: record("last") }]);
     expect(handlers["runs.stop"]).not.toHaveBeenCalled();
     // For afterEach.
-    api = { publish: () => {}, publishGoal: () => {}, close: () => Promise.resolve() };
+    api = { publish: () => {}, publishGoal: () => {}, publishAccounts: () => {}, close: () => Promise.resolve() };
     await new Promise<void>((resolve) => {
       const free = createServer().listen(path, () => free.close(() => resolve()));
     });

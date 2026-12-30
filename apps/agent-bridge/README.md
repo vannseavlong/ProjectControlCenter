@@ -86,12 +86,13 @@ don't share env across sibling packages — see the root `CLAUDE.md`'s Data laye
 | `AGENT_BRIDGE_COMMAND_TIMEOUT_MS` | no | Default `600000` (10 min) — see "Known limitations" |
 | `AGENT_BRIDGE_MAX_GOAL_TASKS` | no | Default `12` tasks in one goal |
 | `AGENT_BRIDGE_TASK_TIMEOUT_MS` | no | Default `1800000` (30 min) for one run of a goal's task |
-| `AGENT_BRIDGE_TASK_BUDGET_USD` | no | Default `10` for one run in a goal, counted by Claude at list prices |
+| `AGENT_BRIDGE_TASK_BUDGET_USD` | no | Default `10` for one run in a goal, counted by Claude at list prices. Codex has no such limit |
 | `AGENT_BRIDGE_APPROVAL_WAIT_MS` | no | Default `43200000` (12 h) |
 | `AGENT_BRIDGE_MAX_RESULT_LENGTH` | no | Default `40000` — see "Known limitations" |
 | `AGENT_BRIDGE_DEVICE_NAME` | no | Name shown in the portal. Default: the computer's host name |
 | `AGENT_BRIDGE_SANDBOX` | no | `off` runs agents' commands without the sandbox, see "What an agent may do" |
 | `AGENT_BRIDGE_STATE_DIR` | no | Default `~/.pcc` |
+| `AGENT_BRIDGE_CODEX_BIN` | no | Default `codex`. Needed only for agents on a Codex account |
 | `AGENT_BRIDGE_CLAUDE_BIN` | no | Default `claude` — override only if the CLI isn't on `PATH` under that name |
 
 None of the Sheets credential vars are re-validated in `src/config.ts` itself — `packages/db`'s `buildAdapter()`
@@ -180,6 +181,16 @@ The portal shows "Waiting for your answer" with the whole command. **Allow once*
 - After 12 hours without an answer the run is ended and its conversation kept.
 - Waiting does not count towards the 10 minutes, and does not take up one of the three places. An answered agent goes on
   at once, so for a moment more than three can work.
+
+**Codex** agents have the same limits, enforced by Codex's own sandbox, which `AGENT_BRIDGE_SANDBOX` does not turn off. Differences:
+
+- Codex keeps `.git` closed to commands, so a commit by the agent asks. **Commit all** in the app doesn't need it.
+- **No network, also after your yes.** An allowed command can reach more files, but not the network, so `git push` or
+  `npm install` by a Codex agent fails. Run it yourself in the **Terminal** tab.
+- The project's own `.codex` folder is not used: its settings, MCP servers and rules could get around these limits.
+- Questions always come to you. Codex would send them to an automatic reviewer by default, so the bridge checks what Codex
+  says it applied and doesn't start the agent otherwise.
+- Needs Codex 0.180.0 or newer (`npm install -g @openai/codex`).
 
 **Full access** in the agent's settings turns all of that off (`bypassPermissions`), also the sandbox. Use it only for a folder and
 computer where any command is acceptable.
