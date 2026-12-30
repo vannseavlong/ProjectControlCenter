@@ -61,10 +61,13 @@ export function useSpeechRecognition(onResult: (text: string, isFinal: boolean) 
     recognition.onresult = (event) => {
       let text = "";
       let isFinal = false;
-      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+      // From the first result on: earlier sentences would disappear otherwise.
+      for (let i = 0; i < event.results.length; i += 1) {
         const result = event.results[i];
         if (!result) continue;
-        text += result[0].transcript;
+        const { transcript } = result[0];
+        // Chrome on Android repeats everything said so far in each result.
+        text = text.trim() && transcript.trim().toLowerCase().startsWith(text.trim().toLowerCase()) ? transcript : text + transcript;
         if (result.isFinal) isFinal = true;
       }
       onResultRef.current(text, isFinal);
@@ -82,5 +85,11 @@ export function useSpeechRecognition(onResult: (text: string, isFinal: boolean) 
     setListening(false);
   }, []);
 
-  return { supported, listening, start, stop };
+  /** Stops, and ignores what was still being recognised: that text was used already. */
+  const discard = useCallback(() => {
+    if (recognitionRef.current) recognitionRef.current.onresult = null;
+    stop();
+  }, [stop]);
+
+  return { supported, listening, start, stop, discard };
 }

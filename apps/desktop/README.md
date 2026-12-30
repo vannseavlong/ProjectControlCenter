@@ -65,6 +65,28 @@ runs again by itself: the goal is paused and says what was interrupted.
   sub-agents are not counted.
 - **Remove** signs out. The folder with its conversations stays until you delete it.
 
+## Commands by voice or text
+
+The bar at the top takes commands in English. **⌘K** to type, **⇧⌘K** or the microphone to speak. A pause of 2.5
+seconds ends it, **Esc** cancels.
+
+| Say | What happens |
+|---|---|
+| “What is running?”, “What needs me?”, “How is Ada doing?” | An answer |
+| “Tell Ada to fix the tests”, “Ada, look at the footer” | Shows the message, sends it after your yes |
+| “Pause the goal”, “Resume goal checkout” | Shows which goal, does it after your yes |
+| “Stop Ada”, “Stop everything” | Shows what ends. Needs a click |
+| “Open Ada”, “Open accounts”, “New goal: add a dark mode” | Opens it. A new goal is only filled in |
+
+- Anything else goes to the agent on screen as a message, also after your yes. The words are matched by fixed rules, no model is
+  asked, so commands cost nothing.
+- Questions from agents are never answered here, because you have to read them.
+- macOS turns speech into text on this Mac. No sound is sent anywhere. It needs a yes for the microphone and for speech
+  recognition the first time, and **Dictation** for English (US) in System Settings, Keyboard, if its download is missing.
+- macOS ties that permission to the exact build, so expect the question again after each rebuild. If the microphone stays
+  silent, remove the app from the lists in Privacy & Security, and allow it again.
+- Answers to spoken commands are read aloud, also when the agent is done. The speaker button turns that off.
+
 ## Several agents in one project
 
 Two agents never work in the same folder at once. To let them, open an agent, choose **Changes** and **Give it its own

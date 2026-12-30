@@ -7,6 +7,7 @@ compile_error!("The Windows version still needs a connection through a named pip
 mod connection;
 mod launcher;
 mod paths;
+mod speech;
 mod terminal;
 mod watcher;
 
@@ -105,6 +106,9 @@ pub fn run() {
             terminal::terminal_shown,
             terminal::terminal_resize,
             terminal::terminal_close,
+            speech::speech_start,
+            speech::speech_stop,
+            speech::speech_cancel,
             open_url
         ])
         .setup(|app| Ok(set_up_tray(app)?))
@@ -113,6 +117,7 @@ pub fn run() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
+                speech::cancel(window.app_handle()); // Nobody sees any more that it listens.
             }
         })
         .build(tauri::generate_context!())
