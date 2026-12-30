@@ -81,3 +81,7 @@ export { DonutChart } from "./DonutChart";
 export type { DonutChartProps, DonutChartSlice } from "./DonutChart";
 export { CoreGauge } from "./CoreGauge";
 export type { CoreGaugeProps, CoreGaugeTone } from "./CoreGauge";
+export { ApprovalQuestion, useSettled } from "./ApprovalQuestion";
+export type { ApprovalQuestionProps } from "./ApprovalQuestion";
+export { revealHidden } from "./untrusted-text";
+export type { TextPart } from "./untrusted-text";

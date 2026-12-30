@@ -45,6 +45,9 @@ export function openLocalDb(path: string): LocalDb {
     "UPDATE runs SET session_id = ? WHERE id = ? AND ended_at IS NULL",
   );
   const updateStatus = db.prepare<[string, string]>("UPDATE runs SET status = ? WHERE id = ? AND ended_at IS NULL");
+  const updateStart = db.prepare<[string, string, string]>(
+    "UPDATE runs SET status = 'running', cwd = ?, started_at = ? WHERE id = ? AND status = 'queued'",
+  );
   const updateEnd = db.prepare<[string, string, string, string]>(
     "UPDATE runs SET status = ?, result = ?, ended_at = ? WHERE id = ? AND ended_at IS NULL",
   );
@@ -95,7 +98,7 @@ export function openLocalDb(path: string): LocalDb {
   /** The run after a change that is only allowed while it is active. */
   function changedRun(id: string, changes: number): Run {
     const run = existingRun(id);
-    if (changes === 0) throw new Error(`Run ${id} has already ended (${run.status})`);
+    if (changes === 0) throw new Error(`Run ${id} can't change any more, it is ${run.status}`);
     return run;
   }
 
@@ -129,7 +132,7 @@ export function openLocalDb(path: string): LocalDb {
         instruction: input.instruction,
         cwd: input.cwd,
         session_id: null,
-        status: "running",
+        status: input.status ?? "running",
         result: null,
         started_at: now(),
         ended_at: null,
@@ -158,6 +161,7 @@ export function openLocalDb(path: string): LocalDb {
         .all(...values, limit);
     },
     setRunSession: (id, sessionId) => changedRun(id, updateSession.run(sessionId, id).changes),
+    startRun: (id, cwd) => changedRun(id, updateStart.run(cwd, now(), id).changes),
     setRunStatus: (id, status) => changedRun(id, updateStatus.run(status, id).changes),
     endRun: (id, end, outcome) => endRun(id, end, outcome),
 

@@ -134,13 +134,20 @@ describe("runs", () => {
     expect(db.listProcesses()).toHaveLength(1);
   });
 
+  it("starts a queued run once", () => {
+    const queued = db.createRun({ agent_id: "a1", agent_name: "a1", command_id: null, instruction: "x", cwd: "/old", status: "queued" });
+    expect(db.listRuns({ status: ["queued"] })).toEqual([queued]);
+    expect(db.startRun(queued.id, "/new")).toMatchObject({ status: "running", cwd: "/new" });
+    expect(() => db.startRun(queued.id, "/new")).toThrow(/can't change any more, it is running/);
+  });
+
   it("does not bring an ended run back", () => {
     const run = newRun();
     expect(db.setRunSession(run.id, "s1").session_id).toBe("s1");
     const ended = db.endRun(run.id, done);
-    expect(() => db.setRunStatus(run.id, "running")).toThrow(/already ended/);
-    expect(() => db.setRunSession(run.id, "s2")).toThrow(/already ended/);
-    expect(() => newApproval(run.id)).toThrow(/already ended/);
+    expect(() => db.setRunStatus(run.id, "running")).toThrow(/can't change any more/);
+    expect(() => db.setRunSession(run.id, "s2")).toThrow(/can't change any more/);
+    expect(() => newApproval(run.id)).toThrow(/can't change any more/);
     expect(db.getRun(run.id)).toEqual(ended?.run);
     expect(db.pendingApprovals()).toEqual([]);
   });

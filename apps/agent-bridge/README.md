@@ -30,8 +30,9 @@ Two agents never work in the same folder, or in a folder inside the other's. The
 pnpm --filter @pcc/agent-bridge watch   # live output, and allow, deny or stop without the 10 s delay
 ```
 
-It talks to the bridge over a socket in `~/.pcc` that only your user can open. The desktop app will use the same
-connection, see `packages/protocol`.
+It talks to the bridge over a socket in `~/.pcc` that only your user can open. The [desktop app](../desktop/README.md)
+uses the same connection, see `packages/protocol`. It can also start and stop the bridge, and send messages without the
+sheet: these wait in the local database until the agent, its folder and a place are free, and start before the portal's.
 
 ## What is kept on this computer
 
@@ -171,8 +172,8 @@ repositories you trust.
   the next message continues it.
 - **A restart ends running agents.** Their conversations are kept, so "continue" picks them up. In `dev`, every change to
   the bridge's source is a restart.
-- **Sessions only grow.** Long conversations get slower and more expensive. There is
-  no button to start fresh yet.
+- **Sessions only grow.** Long conversations get slower and more expensive. "New conversation" in the desktop app
+  starts fresh.
 - **Sessions stay on their computer.** An agent moved to another one starts a new conversation.
 - **Sleep.** On macOS the computer stays awake while an agent works, unless the lid is closed.
 - **Results** are cut at 40,000 characters, because a sheet cell holds about 50,000.

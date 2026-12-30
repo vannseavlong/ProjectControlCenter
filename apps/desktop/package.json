@@ -1,0 +1,42 @@
+{
+  "name": "@pcc/desktop",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "app:dev": "node scripts/bundle-runtime.mjs && tauri dev",
+    "app:build": "node scripts/bundle-runtime.mjs && tauri build",
+    "bundle-runtime": "node scripts/bundle-runtime.mjs",
+    "ui:dev": "vite",
+    "ui:build": "vite build",
+    "lint": "eslint .",
+    "type-check": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@pcc/protocol": "workspace:*",
+    "@pcc/theme": "workspace:*",
+    "@pcc/ui": "workspace:*",
+    "@tauri-apps/api": "^2.13.0",
+    "lucide-react": "^1.8.0",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7",
+    "react-markdown": "^10.1.0"
+  },
+  "devDependencies": {
+    "@pcc/config": "workspace:*",
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/node": "^26.1.1",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^6.4.0",
+    "autoprefixer": "^10.5.3",
+    "esbuild": "^0.28.0",
+    "eslint": "^9.39.5",
+    "postcss": "^8.5.19",
+    "tailwindcss": "^3.4.19",
+    "typescript": "5.9.3",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

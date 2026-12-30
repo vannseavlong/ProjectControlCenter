@@ -29,7 +29,7 @@ const of = (event: RunEvent): RunEventRecord => ({ seq: 1, run_id: "r1", at: "no
 const status = (active: Run[], approvals: Approval[]) => ({
   device_id: "d",
   device_name: "Mac",
-  max_parallel: 2,
+  max_parallel: 2, protocol: 2, queued: [],
   active,
   approvals,
 });

@@ -101,6 +101,7 @@ beforeEach(async () => {
   tabs.clear();
   tabs.set("agents", [[...AGENTS]]);
   tabs.set("command_queue", [[...COMMANDS]]);
+  tabs.set("projects", [["_id", "project_name"]]);
   await prepareDeviceTables();
   turns = [];
   events = [];
@@ -497,6 +498,75 @@ it("takes over the files of the bridge before the database, once", async () => {
   expect([db.getSession("a1"), db.getSession("a2")]).toEqual(["s1", "newer"]);
   expect(db.listOutcomes()).toEqual([{ command_id: "c1", status: "done", result: "Answer" }]);
   expect(existsSync(join(config.stateDir, "outbox.json"))).toBe(false);
+});
+
+it("runs messages from this computer without the command queue, in order, and takes them back", async () => {
+  addAgent("a1");
+  addAgent("other", { device: "windows" });
+  const first = await runtime.send("a1", "one");
+  const second = await runtime.send("a1", "two");
+  const third = await runtime.send("a1", "three");
+  await expect(runtime.send("other", "x")).rejects.toThrow("not on this computer");
+  expect(first.status).toBe("queued");
+  await poll();
+  await poll();
+  expect(turns.map((turn) => turn.options.prompt)).toEqual([expect.stringContaining("one")]);
+  expect(runtime.stop(second.id)).toBe(true);
+  expect(runtime.stop(second.id)).toBe(false);
+  await end(turns[0]!);
+  await poll();
+  expect(turns[1]!.options).toMatchObject({ resumeSessionId: "session-1", prompt: expect.stringContaining("three") });
+  expect(db.getRun(first.id)).toMatchObject({ status: "done", result: "All good.", command_id: null });
+  expect([second.id, third.id].map((id) => db.getRun(id)!.status)).toEqual(["stopped", "running"]);
+  expect(db.listOutcomes()).toEqual([]);
+});
+
+it("shares places and folders between both kinds of messages, and keeps queued ones over a restart", async () => {
+  addAgent("a1", { path: folder("shared") });
+  addAgent("a2", { path: folder("shared") });
+  addCommand("c1", "a1");
+  await poll();
+  const run = await runtime.send("a2", "wait for the folder");
+  await poll();
+  expect(turns).toHaveLength(1);
+  await recover(db);
+  expect(db.getRun(run.id)!.status).toBe("queued");
+  await end(turns[0]!);
+  await poll();
+  expect(db.getRun(run.id)!.status).toBe("running");
+});
+
+it("does not start a queued message for an agent that was paused meanwhile", async () => {
+  addAgent("a1");
+  const run = await runtime.send("a1", "x");
+  tabs.get("agents")![1]![AGENTS.indexOf("status")] = "paused";
+  await poll();
+  expect(turns).toEqual([]);
+  expect(db.getRun(run.id)).toMatchObject({ status: "failed", result: expect.stringContaining("paused") });
+});
+
+it("lists this computer's agents without asking the sheet each time", async () => {
+  addAgent("a1", { fullAccess: "TRUE" });
+  addAgent("other", { device: "windows" });
+  tabs.get("projects")!.push(["p1", "Portal"]);
+  const [header, row] = tabs.get("agents")!;
+  row![header!.push("assigned_project_id") - 1] = "p1";
+  expect(await runtime.agents()).toMatchObject([{ id: "a1", project_name: "Portal", full_access: true, last_run: null }]);
+  calls.length = 0;
+  const run = await runtime.send("a1", "x");
+  expect((await runtime.agents())[0]!.last_run?.id).toBe(run.id);
+  expect(calls).toEqual([]);
+  await runtime.agents(true);
+  expect(calls).toContain("read agents");
+});
+
+it("starts a new conversation when asked, but not while the agent works", async () => {
+  addAgent("a1", { session: "from-sheet" });
+  expect(runtime.forget("a1")).toBe(true);
+  await runtime.send("a1", "x");
+  await poll();
+  expect(turns[0]!.options.resumeSessionId).toBeUndefined();
+  expect(runtime.forget("a1")).toBe(false);
 });
 
 it("reads the signals only while an agent is active", async () => {

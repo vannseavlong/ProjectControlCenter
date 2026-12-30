@@ -1,7 +1,7 @@
 import { isAbsolute } from "node:path";
-import { agentsTable, dropPendingReads } from "@pcc/db";
+import { agentsTable, dropPendingReads, prefetchTabs, projectsTable } from "@pcc/db";
 import type { LocalDb, Outcome } from "@pcc/local-db";
-import type { AgentEvent, Approval, Decision, Run, RunEvent, RunEventRecord, RunStatus } from "@pcc/protocol";
+import type { AgentEvent, AgentInfo, Approval, Decision, EndedStatus, Run, RunEvent, RunEventRecord } from "@pcc/protocol";
 import type { Agent, Command, RunSignal } from "@pcc/types";
 import { config } from "./config";
 import { foldersOverlap } from "./folders";
@@ -12,6 +12,8 @@ import type { Provider, Turn, TurnResult } from "./provider";
 import { rememberProcess } from "./leftover";
 import { claimNextPending, failInterrupted, readSignals } from "./queue";
 import { sheetCall } from "./sheet-call";
+
+const AGENTS_FRESH_MS = 30_000;
 
 type StopReason = "owner" | "shutdown" | "unanswered";
 
@@ -38,12 +40,13 @@ export interface RuntimeOptions {
 /** Starts agents, passes their questions to the owner, and records how each run ends. */
 export class Runtime {
   private readonly active = new Map<string, ActiveRun>();
-  /** Commands taken by this process, by id. The agent and folder are set until the command is over. */
+  /** Commands and queued runs taken by this process, by id. The agent and folder are set until they are over. */
   private readonly taken = new Map<string, { agentId: string; folder: string } | null>();
   /** Commands seen in progress that belong to other computers. */
   private readonly foreign = new Set<string>();
   private readonly work = new Set<Promise<void>>();
   private readonly outbox: Outbox;
+  private agentsRead: { at: number; agents: Promise<AgentInfo[]> } | null = null;
   private closing = false;
 
   constructor(private readonly options: RuntimeOptions) {
@@ -61,6 +64,7 @@ export class Runtime {
   /** One round of the poll loop. Throws when the sheet can't be reached; running agents go on. */
   async poll(): Promise<void> {
     const { deviceId } = this.options;
+    await this.startQueued(); // First: whoever sent these is looking at the screen.
     let unsaved: unknown;
     await this.outbox.flush().catch((err: unknown) => (unsaved = err));
     // Also when a result can't be saved: the owner must be able to stop an agent.
@@ -74,10 +78,10 @@ export class Runtime {
     }
   }
 
-  /** Ends a run's current turn. The conversation stays. */
+  /** Ends a run's current turn, or takes a queued message back. The conversation stays. */
   stop(runId: string, reason: StopReason = "owner"): boolean {
     const active = this.active.get(runId);
-    if (!active) return false;
+    if (!active) return this.takeBack(runId);
     active.stopReason ??= reason;
     active.turn.stop();
     return true;
@@ -94,6 +98,45 @@ export class Runtime {
     logger.info("approval answered", { agent_id: approval.agent_id, approval_id: approvalId, decision });
     this.publish(active.run.id, { type: "approval_changed", approval });
     this.showState(active);
+    return true;
+  }
+
+  /** Queues a message from this computer. */
+  async send(agentId: string, instruction: string): Promise<Run> {
+    const agent = (await this.agents()).find(({ id }) => id === agentId);
+    if (!agent) throw new Error("This agent is not on this computer.");
+    if (agent.status !== "active") throw new Error(`${agent.name} is ${agent.status}, so it takes no messages.`);
+    if (this.closing) throw new Error("The bridge is stopping.");
+    const run = this.options.db.createRun({
+      agent_id: agentId,
+      agent_name: agent.name,
+      command_id: null,
+      instruction,
+      cwd: agent.folder,
+      status: "queued",
+    });
+    this.publish(run.id, { type: "run_changed", run });
+    this.options.onFree();
+    return run;
+  }
+
+  /** The agents of this computer. The sheet is asked at most every 30 s unless `fresh`, the last run is always current. */
+  async agents(fresh = false): Promise<AgentInfo[]> {
+    if (fresh || !this.agentsRead || Date.now() - this.agentsRead.at > AGENTS_FRESH_MS) {
+      const read = { at: Date.now(), agents: this.readAgents() };
+      this.agentsRead = read;
+      read.agents.catch(() => {
+        if (this.agentsRead === read) this.agentsRead = null; // A failure is not worth keeping.
+      });
+    }
+    const agents = await this.agentsRead.agents;
+    return agents.map((agent) => ({ ...agent, last_run: this.options.db.listRuns({ agent_id: agent.id, limit: 1 })[0] ?? null }));
+  }
+
+  /** Makes the agent's next message start a new conversation. */
+  forget(agentId: string): boolean {
+    if ([...this.taken.values()].some((place) => place?.agentId === agentId)) return false;
+    this.options.db.saveSession(agentId, "");
     return true;
   }
 
@@ -145,7 +188,11 @@ export class Runtime {
   }
 
   private canRun(command: Command, agent: Agent): boolean {
-    if (this.repair(command._id) || this.taken.has(command._id)) return false;
+    return !this.repair(command._id) && !this.taken.has(command._id) && this.isFree(agent);
+  }
+
+  /** Whether neither the agent nor its folder is in use. */
+  private isFree(agent: Agent): boolean {
     for (const place of this.taken.values()) {
       if (!place) continue;
       if (place.agentId === agent._id || foldersOverlap(place.folder, agent.local_project_path)) return false;
@@ -154,25 +201,71 @@ export class Runtime {
   }
 
   private start(command: Command, agent: Agent): void {
-    this.taken.set(command._id, { agentId: agent._id, folder: agent.local_project_path });
-    let ran = true;
-    const work = this.execute(command, agent)
-      .then((result) => {
-        ran = result;
-      })
-      .catch((err: unknown) => {
+    this.occupy(command._id, agent, () =>
+      this.execute(command, agent).catch((err: unknown) => {
         logger.error("command could not be run", { command_id: command._id, error: message(err) });
         this.save({ command_id: command._id, status: "failed", result: `Could not run this: ${message(err)}` });
         this.show(agent._id, { state: "needs_you" });
-      })
-      .finally(() => {
-        // Remembered after it ran, so a slow, outdated read can't make it look pending or interrupted.
-        if (ran) this.taken.set(command._id, null);
-        else this.taken.delete(command._id);
-        this.work.delete(work);
-        if (ran) this.options.onFree();
-      });
+        return true;
+      }),
+    );
+  }
+
+  /** Holds the agent and its folder until `job` is over. `job` returns false when nothing ran. */
+  private occupy(id: string, agent: Agent, job: () => Promise<boolean>): void {
+    this.taken.set(id, { agentId: agent._id, folder: agent.local_project_path });
+    const work = job().then((ran) => {
+      // Remembered after it ran, so a slow, outdated read can't make it look pending or interrupted.
+      if (ran) this.taken.set(id, null);
+      else this.taken.delete(id);
+      this.work.delete(work);
+      if (ran) this.options.onFree();
+    });
     this.work.add(work);
+  }
+
+  /** Starts messages sent from this computer, oldest first, as far as places, agents and folders are free. */
+  private async startQueued(): Promise<void> {
+    const { db, deviceId } = this.options;
+    if (this.closing || this.runningCount() >= config.maxParallel) return;
+    const queued = db.listRuns({ status: ["queued"], limit: 1_000 }).reverse();
+    if (queued.length === 0) return;
+
+    dropPendingReads("agents"); // A pause or withdrawn access counts right away.
+    const agents = await sheetCall(["agents"], () => agentsTable().findMany({ where: { device_id: deviceId } }));
+    for (const { id, agent_id } of queued) {
+      if (this.closing || this.runningCount() >= config.maxParallel) return;
+      if (db.getRun(id)?.status !== "queued") continue; // Taken back during the read.
+      const agent = agents.find((candidate) => candidate._id === agent_id);
+      const problem = agent ? findProblem(agent) : "This agent is no longer on this computer.";
+      if (!agent || problem) this.endQueued(id, "failed", problem ?? "");
+      else if (this.isFree(agent)) this.startOne(id, agent);
+    }
+  }
+
+  private startOne(runId: string, agent: Agent): void {
+    this.occupy(runId, agent, async () => {
+      try {
+        const run = this.options.db.startRun(runId, agent.local_project_path);
+        this.publish(runId, { type: "run_changed", run });
+        await this.runTurn(run, agent);
+      } catch (err) {
+        logger.error("run failed", { run_id: runId, error: message(err) });
+        this.show(agent._id, { state: "needs_you" });
+      }
+      return true;
+    });
+  }
+
+  private takeBack(runId: string): boolean {
+    if (this.options.db.getRun(runId)?.status !== "queued") return false;
+    return this.endQueued(runId, "stopped", "Taken back before it started.");
+  }
+
+  private endQueued(runId: string, status: EndedStatus, result: string): boolean {
+    const ended = this.options.db.endRun(runId, { status, result });
+    if (ended) this.publish(runId, { type: "run_changed", run: ended.run });
+    return ended !== null;
   }
 
   /**
@@ -180,7 +273,7 @@ export class Runtime {
    * row: the portal edits it, and lsdb writes whole rows, so one of two changes would be lost.
    */
   private async execute(command: Command, claimedFor: Agent): Promise<boolean> {
-    const { db, provider } = this.options;
+    const { db } = this.options;
     const agent = await this.readAgent(command);
     if (agent === "unreadable") return false;
     if (!agent) {
@@ -199,10 +292,9 @@ export class Runtime {
       this.save({ command_id: command._id, status: "pending", result: null });
       return false;
     }
-
-    if (!isAbsolute(agent.local_project_path ?? "")) {
-      const result = `${agent.agent_name} has no full path to a project folder. Set it in the agent's settings.`;
-      this.save({ command_id: command._id, status: "failed", result });
+    const problem = findProblem(agent);
+    if (problem) {
+      this.save({ command_id: command._id, status: "failed", result: problem });
       this.show(agent._id, { state: "needs_you" });
       return true;
     }
@@ -214,16 +306,25 @@ export class Runtime {
       instruction: command.instruction,
       cwd: agent.local_project_path,
     });
+    await this.runTurn(run, agent);
+    return true;
+  }
+
+  /** Runs the agent and records how it ended. */
+  private async runTurn(run: Run, agent: Agent): Promise<void> {
+    const { db, provider } = this.options;
     const fullAccess = agent.full_access === true;
-    logger.info("run started", { agent_id: agent._id, command_id: command._id, run_id: run.id, full_access: fullAccess });
+    const ids = { agent_id: agent._id, command_id: run.command_id, run_id: run.id };
+    logger.info("run started", { ...ids, full_access: fullAccess });
 
     let result: TurnResult;
     let active: ActiveRun | undefined;
     try {
       const turn = provider.startTurn({
         cwd: run.cwd,
-        prompt: buildPrompt(agent, command.instruction),
-        resumeSessionId: db.getSession(agent._id) ?? agent.claude_session_id ?? undefined,
+        prompt: buildPrompt(agent, run.instruction),
+        // Empty means the owner asked for a new conversation, also instead of the one from the sheet.
+        resumeSessionId: (db.getSession(agent._id) ?? agent.claude_session_id) || undefined,
         fullAccess,
         timeoutMs: config.commandTimeoutMs,
         onSession: (sessionId) => {
@@ -246,27 +347,42 @@ export class Runtime {
     clearTimeout(active?.waitTimer);
     this.active.delete(run.id);
     const { status, text } = describeEnd(result, active?.stopReason ?? null);
-    const ended = db.endRun(
-      run.id,
-      { status, result: text },
-      { command_id: command._id, status: status === "done" ? "done" : "failed", result: forSheet(text, result.denied) },
-    );
+    const outcome: Outcome | undefined = run.command_id
+      ? { command_id: run.command_id, status: status === "done" ? "done" : "failed", result: forSheet(text, result.denied) }
+      : undefined;
+    const ended = db.endRun(run.id, { status, result: text }, outcome);
     for (const approval of ended?.cancelled ?? []) this.publish(run.id, { type: "approval_changed", approval });
     if (ended) this.publish(run.id, { type: "run_changed", run: ended.run });
     // Stopped by the owner is an answer already. Everything else that isn't done needs a look.
     const settled = status === "done" || active?.stopReason === "owner";
     this.show(agent._id, { state: settled ? "idle" : "needs_you" });
     logger.info("run ended", {
-      agent_id: agent._id,
-      command_id: command._id,
-      run_id: run.id,
+      ...ids,
       status,
       denied_actions: result.denied.length,
       exit_code: result.exitCode,
       session_cost_usd: result.costUsd,
     });
-    await this.tryFlush();
-    return true;
+    if (outcome) await this.tryFlush();
+  }
+
+  private async readAgents(): Promise<AgentInfo[]> {
+    const tabs = ["agents", "projects"];
+    await sheetCall(tabs, () => prefetchTabs(tabs));
+    const where = { device_id: this.options.deviceId };
+    const agents = await sheetCall(["agents"], () => agentsTable().findMany({ where, orderBy: "agent_name", order: "asc" }));
+    const projects = await sheetCall(["projects"], () => projectsTable().findMany());
+    const names = new Map(projects.map((project) => [project._id, project.project_name]));
+    return agents.map((agent) => ({
+      id: agent._id,
+      name: agent.agent_name,
+      project_name: names.get(agent.assigned_project_id) ?? null,
+      folder: agent.local_project_path ?? "",
+      brief: agent.brief ?? "",
+      status: agent.status,
+      full_access: agent.full_access === true,
+      last_run: null,
+    }));
   }
 
   private async readAgent(command: Command): Promise<Agent | null | "unreadable"> {
@@ -375,12 +491,19 @@ function buildPrompt(agent: Agent, instruction: string): string {
   return parts.join("\n\n");
 }
 
+/** Why this agent can't be started, or null. */
+function findProblem(agent: Agent): string | null {
+  if (agent.status !== "active") return `${agent.agent_name} is ${agent.status}, so it takes no messages.`;
+  if (isAbsolute(agent.local_project_path ?? "")) return null;
+  return `${agent.agent_name} has no full path to a project folder. Set it in the agent's settings.`;
+}
+
 const CONTINUE = 'The conversation is kept: send "continue" to go on.';
 
 function describeEnd(
   result: TurnResult,
   reason: StopReason | null,
-): { status: Exclude<RunStatus, "running" | "waiting">; text: string } {
+): { status: EndedStatus; text: string } {
   switch (result.outcome) {
     case "done":
       return { status: "done", text: result.text };

@@ -1,0 +1,27 @@
+[package]
+name = "pcc-desktop"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.96"
+resolver = "3" # Picks dependencies that work with this Rust version.
+publish = false
+
+[lib]
+name = "pcc_desktop"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-notification = "2"
+tauri-plugin-single-instance = "2"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "none" # Also Cargo's default stripping can write files that macOS 27 refuses to load.

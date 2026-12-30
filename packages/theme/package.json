@@ -1,0 +1,13 @@
+{
+  "name": "@pcc/theme",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    "./theme.css": "./theme.css"
+  },
+  "scripts": {
+    "lint": "echo 'no lint target in packages/theme'",
+    "type-check": "echo 'no type-check target in packages/theme'"
+  }
+}

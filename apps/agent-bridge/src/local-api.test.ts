@@ -8,12 +8,16 @@ import { readLines, startLocalApi, type LocalApi } from "./local-api";
 
 const handlers = {
   status: vi.fn<RuntimeHandlers["status"]>(),
+  "agents.list": vi.fn<RuntimeHandlers["agents.list"]>(),
+  "agents.forget": vi.fn<RuntimeHandlers["agents.forget"]>(),
+  "runs.start": vi.fn<RuntimeHandlers["runs.start"]>(),
+  shutdown: vi.fn<RuntimeHandlers["shutdown"]>(),
   "runs.list": vi.fn<RuntimeHandlers["runs.list"]>(),
   "runs.events": vi.fn<RuntimeHandlers["runs.events"]>(),
   "runs.stop": vi.fn<RuntimeHandlers["runs.stop"]>(),
   "approvals.answer": vi.fn<RuntimeHandlers["approvals.answer"]>(),
 };
-const status = { device_id: "d", device_name: "Mac", max_parallel: 2, active: [], approvals: [] };
+const status = { protocol: 2, device_id: "d", device_name: "Mac", max_parallel: 2, active: [], queued: [], approvals: [] };
 const record = (text: string): RunEventRecord => ({ seq: 1, run_id: "r", at: "now", event: { type: "text", text } });
 
 let folder: string;

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { revealHidden } from "./untrusted-text";
+import { revealHidden } from "@pcc/ui";
 
 const shown = (text: string) => revealHidden(text).map((part) => part.text).join("");
 
