@@ -6,11 +6,13 @@ import { AccountsPane } from "./components/AccountsPane";
 import { AgentCard } from "./components/AgentCard";
 import { AgentPane, type AgentView } from "./components/AgentPane";
 import { Approvals } from "./components/Approvals";
+import { CommandBar } from "./components/CommandBar";
 import { GoalPane } from "./components/GoalPane";
 import { NewGoal } from "./components/NewGoal";
 import { PortalLink } from "./components/PortalLink";
 import { Sidebar } from "./components/Sidebar";
 import { StartRuntime } from "./components/StartRuntime";
+import type { Place } from "./lib/commands";
 import { describeLimit, errorText, resetText, STATE_TONE, timeAgo } from "./lib/format";
 import { agentState, currentLimits, goalNeedsOwner, isOver, knownAgents, limitHolds, openApprovals } from "./lib/state";
 import { useRuntime, type Runtime } from "./lib/useRuntime";
@@ -62,6 +64,15 @@ export function App() {
     setSelected(null);
     setShowAccounts(true);
   }
+  function go(place: Place) {
+    if (place === "accounts") return openAccounts();
+    if (place === "center") return open(null);
+    if ("agent" in place) return open(place.agent);
+    if ("goal" in place) return openGoal(place.goal);
+    // What was typed there before stays.
+    if (place.newGoal) setTexts((all) => ({ ...all, new: [all.new?.trim(), place.newGoal].filter(Boolean).join("\n") }));
+    openGoal("new");
+  }
   function close(agentId: string) {
     setTabs((ids) => ids.filter((id) => id !== agentId));
     if (selected === agentId) setSelected(null);
@@ -82,7 +93,9 @@ export function App() {
       <aside className="row-span-2 flex min-h-0 flex-col border-r border-border bg-sidebar/80">
         <Sidebar agents={agents} state={state} selected={current?.id ?? null} onSelect={open} goal={goalId} onGoal={openGoal} accounts={showAccounts} onAccounts={openAccounts} />
       </aside>
-      <main className="min-h-0 overflow-hidden">
+      <main className="flex min-h-0 flex-col">
+        <CommandBar runtime={runtime} context={{ agentId: current?.id ?? null, goalId: goal?.id ?? null }} now={now} onOpen={go} />
+        <div className="min-h-0 flex-1 overflow-hidden">
         {!online ? (
           <StartRuntime />
         ) : showAccounts ? (
@@ -138,6 +151,7 @@ export function App() {
             )}
           </div>
         )}
+        </div>
       </main>
       <aside className="row-span-2 flex min-h-0 flex-col border-l border-border bg-sidebar/80">
         <Approvals

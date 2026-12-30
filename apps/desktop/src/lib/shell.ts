@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 /** What the Rust side offers. See src-tauri/src. */
 export interface RuntimeInfo {
@@ -18,6 +18,17 @@ export interface Shell {
   runtimeInfo(): Promise<RuntimeInfo>;
   startRuntime(): Promise<void>;
   openUrl(url: string): Promise<void>;
+  /** macOS turns speech into text, on this computer only. */
+  speech: {
+    /** Turns the microphone on. `session` is higher than any before, also before the window was reloaded. Its events carry it. */
+    start(session: number, names: string[]): Promise<void>;
+    stop(session: number): Promise<void>;
+    /** Also holds when it arrives before the start. */
+    cancel(session: number): Promise<void>;
+    /** Everything that was said so far, each time. */
+    onText(handler: (session: number, text: string) => void): Promise<UnlistenFn>;
+    onEnded(handler: (session: number, text: string, error: string | null) => void): Promise<UnlistenFn>;
+  };
   /** The owner's own shell. Output comes as base64, because a character can be cut in two. */
   terminal: {
     open(id: string, folder: string, rows: number, cols: number): Promise<void>;
@@ -40,6 +51,14 @@ export const shell: Shell = {
   runtimeInfo: () => invoke("runtime_info"),
   startRuntime: () => invoke("start_runtime"),
   openUrl: (url) => invoke("open_url", { url }),
+  speech: {
+    start: (session, names) => invoke("speech_start", { session, names }),
+    stop: (session) => invoke("speech_stop", { session }),
+    cancel: (session) => invoke("speech_cancel", { session }),
+    onText: (handler) => listen<{ session: number; text: string }>("speech-text", ({ payload }) => handler(payload.session, payload.text)),
+    onEnded: (handler) =>
+      listen<{ session: number; text: string; error: string | null }>("speech-ended", ({ payload }) => handler(payload.session, payload.text, payload.error)),
+  },
   terminal: {
     open: (id, folder, rows, cols) => invoke("terminal_open", { id, folder, rows, cols }),
     write: (id, data) => invoke("terminal_write", { id, data }),

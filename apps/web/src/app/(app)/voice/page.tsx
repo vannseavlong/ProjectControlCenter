@@ -73,7 +73,7 @@ function VoiceConsole() {
   const [log, setLog] = useState<LogEntry[]>([]);
   const [sending, setSending] = useState(false);
 
-  const { supported, listening, start, stop } = useSpeechRecognition((text) => {
+  const { supported, listening, start, stop, discard } = useSpeechRecognition((text) => {
     setInputText(text);
   });
   const { poll, cancel } = useCommandPoll();
@@ -99,6 +99,7 @@ function VoiceConsole() {
     const userEntry: LogEntry = { id: crypto.randomUUID(), role: "user", text, at: new Date().toISOString() };
     setLog((prev) => [...prev, userEntry]);
     setInputText("");
+    discard(); // Otherwise the next words bring this message back.
     setSending(true);
     try {
       const { command_id } = await api.agents.sendMessage(agentId, text);

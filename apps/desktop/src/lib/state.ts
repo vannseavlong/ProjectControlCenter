@@ -13,6 +13,8 @@ export interface State {
   approvals: Record<string, Approval>;
   /** Newest first. */
   goals: Goal[];
+  /** False until they were read over this connection: an empty list then means nothing. */
+  goalsRead: boolean;
   /** Oldest first. Empty until read. */
   accounts: AccountInfo[];
   /** Stored events by run, oldest first. */
@@ -31,6 +33,7 @@ export const initialState: State = {
   runs: {},
   approvals: {},
   goals: [],
+  goalsRead: false,
   accounts: [],
   events: {},
   drafts: {},
@@ -76,7 +79,7 @@ function without<T>(record: Record<string, T>, key: string): Record<string, T> {
 export function reduce(state: State, action: Action): State {
   switch (action.type) {
     case "lost":
-      return { ...state, connection: "lost", drafts: {} };
+      return { ...state, connection: "lost", drafts: {}, goalsRead: false };
     case "status": {
       const { active, queued, approvals } = action.status;
       const current = new Set([...active, ...queued].map(({ id }) => id));
@@ -108,7 +111,7 @@ export function reduce(state: State, action: Action): State {
         agents: state.agents?.map((agent) => (agent.id === action.agentId ? { ...agent, worktree: action.worktree } : agent)) ?? null,
       };
     case "goals":
-      return { ...state, goals: action.goals };
+      return { ...state, goals: action.goals, goalsRead: true };
     case "goal": {
       const { goal } = action;
       const isKnown = state.goals.some(({ id }) => id === goal.id);

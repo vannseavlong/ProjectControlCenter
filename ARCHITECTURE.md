@@ -205,6 +205,8 @@ backend does not call it either.
 | Several accounts per computer, waiting at a usage limit, handoff between accounts | Built 2026-12-30, desktop app only | `apps/agent-bridge/src/accounts.ts`, `handoff.ts` |
 | Codex agents | Built 2026-12-30 against Codex 0.180.0 with a simulated model. Never used with a real OpenAI account | `apps/agent-bridge/src/codex-provider.ts` |
 | Usage per account, last 7 days | Built 2026-12-30, from what the vendor reports at the end of a run. Runs without a report are counted and named | `accounts.ts`, `packages/local-db` |
+| Commands by voice or text in the desktop app | Built 2026-12-30, English only, recognised on the Mac. Speech was tested with simulated words, not with a microphone | `apps/desktop/src/lib/commands.ts`, `src-tauri/src/speech.rs` |
+| Gemini agents | Not built. Google allows it with an API key only, not with a Google login | |
 | File viewer and terminal in the desktop app | Built 2026-12-30 | `apps/agent-bridge/src/files.ts`, `apps/desktop/src-tauri/src/terminal.rs` |
 | Sandbox for agents' commands | Built 2026-12-30, not for full access | `apps/agent-bridge/src/sandbox.ts` |
 | Remote terminal | Not built, design only | `Tasks/agent-bridge.md` §7 |

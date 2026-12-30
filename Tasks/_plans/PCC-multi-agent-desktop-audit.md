@@ -1,6 +1,6 @@
 # PCC multi-agent desktop: technical audit and proposal
 
-Date: 2026-12-28. Audited: `origin/main` at `dbcaff4`. Status: approved 2026-12-29. Phases 0 to 5 are in `Tasks/4-testing` (PCC-17 to PCC-22).
+Date: 2026-12-28. Audited: `origin/main` at `dbcaff4`. Status: approved 2026-12-29. Phases 0 to 6 are in `Tasks/4-testing` (PCC-17 to PCC-23), without Gemini.
 
 Evidence labels: **tested** (run during this audit), **code** (read in the source), **docs** (vendor page), **unverified**.
 
@@ -202,7 +202,7 @@ Each adapter offers the same operations: start, resume, send, interrupt, stop, a
 
 - Each account signs in through the vendor's own tool. PCC stores a name and folder, never tokens.
 - Anthropic forbids developers from collecting Claude.ai credentials or routing other people's requests through subscription plans. It allows a person to sign in to the unmodified Claude Code program with their own subscription (**docs**).
-- Google's Gemini CLI terms reportedly prohibit third-party software using its OAuth login. I saw this in search results but could not load the page, so check it before phase 6.
+- Google's Gemini CLI terms call using its services through third-party software with the Google login a violation. An API key is a supported way to sign in. Checked 2026-12-30; the owner chose to leave Gemini out for now.
 - **Do not rotate accounts automatically when a limit is reached.** Anthropic says its limits assume ordinary individual use. I found no rule naming rotation, but it is a risk to your accounts. Pause, show the limit, and let you choose another account or an API key with a budget.
 
 **Changing model or account** uses a handoff, because sessions do not move between vendors or account folders. The runtime saves a snapshot: goal, decisions, files changed, commit, open questions and next step. The new agent starts from that. Some context is lost, so the snapshot is shown before switching.
