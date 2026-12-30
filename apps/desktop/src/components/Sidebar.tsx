@@ -1,6 +1,6 @@
 import type { AgentInfo, Goal } from "@pcc/protocol";
 import { cn, revealHidden, StatusDot } from "@pcc/ui";
-import { LayoutGrid, Target } from "lucide-react";
+import { KeyRound, LayoutGrid, Target } from "lucide-react";
 import { GOAL_LABEL, GOAL_TONE, STATE_LABEL, STATE_TONE } from "../lib/format";
 import { agentState, byProject, goalIsOpen, type State } from "../lib/state";
 
@@ -13,6 +13,9 @@ interface SidebarProps {
   /** The goal on screen, or "new" for the form. */
   goal: string | null;
   onGoal: (goalId: string) => void;
+  /** Whether the accounts are on screen. */
+  accounts: boolean;
+  onAccounts: () => void;
 }
 
 const plain = (text: string) => revealHidden(text.split("\n")[0]!).map((part) => part.text).join("");
@@ -20,8 +23,8 @@ const plain = (text: string) => revealHidden(text.split("\n")[0]!).map((part) =>
 const ITEM =
   "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";
 
-export function Sidebar({ agents, state, selected, onSelect, goal, onGoal }: SidebarProps) {
-  const overview = selected === null && goal === null;
+export function Sidebar({ agents, state, selected, onSelect, goal, onGoal, accounts, onAccounts }: SidebarProps) {
+  const overview = selected === null && goal === null && !accounts;
   const open = state.goals.filter(goalIsOpen);
   const over = state.goals.filter((candidate) => !goalIsOpen(candidate));
   const goalButton = ({ id, text, status }: Goal) => (
@@ -44,6 +47,9 @@ export function Sidebar({ agents, state, selected, onSelect, goal, onGoal }: Sid
         onClick={() => onSelect(null)}
       >
         <LayoutGrid className="size-4 shrink-0" aria-hidden /> Command center
+      </button>
+      <button type="button" aria-current={accounts ? "page" : undefined} className={cn(ITEM, "!mt-1", accounts && "bg-sidebar-accent")} onClick={onAccounts}>
+        <KeyRound className="size-4 shrink-0" aria-hidden /> Accounts
       </button>
       <section className="space-y-1">
         <h2 className="hud-label px-2">Goals</h2>

@@ -1,4 +1,4 @@
-import type { Goal, RunEventRecord, RuntimeMethod, RuntimeMethods } from "@pcc/protocol";
+import type { AccountInfo, Goal, RunEventRecord, RuntimeMethod, RuntimeMethods } from "@pcc/protocol";
 import type { Shell } from "./shell";
 
 const RETRY_MS = 2_000;
@@ -17,6 +17,7 @@ export interface RuntimeListener {
   onLost(): void;
   onEvent(record: RunEventRecord): void;
   onGoal(goal: Goal): void;
+  onAccounts(accounts: AccountInfo[]): void;
 }
 
 /** Speaks the protocol with the runtime and reconnects for as long as the window is open. */
@@ -97,9 +98,10 @@ export class RuntimeClient {
   private retry: ReturnType<typeof setTimeout> | undefined;
 
   private read(line: string): void {
-    const message = JSON.parse(line) as { event: RunEventRecord } | { goal: Goal } | { id: number; result?: unknown; error?: string };
+    const message = JSON.parse(line) as { event: RunEventRecord } | { goal: Goal } | { accounts: AccountInfo[] } | { id: number; result?: unknown; error?: string };
     if ("event" in message) return this.listener.onEvent(message.event);
     if ("goal" in message) return this.listener.onGoal(message.goal);
+    if ("accounts" in message) return this.listener.onAccounts(message.accounts);
     const waiting = this.waiting.get(message.id);
     if (!waiting) return;
     this.waiting.delete(message.id);

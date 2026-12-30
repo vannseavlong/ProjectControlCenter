@@ -2,18 +2,21 @@ import { existsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { agentsTable, dropPendingReads, prefetchTabs, projectsTable } from "@pcc/db";
 import type { LocalDb, Outcome } from "@pcc/local-db";
-import type { AgentEvent, AgentInfo, Approval, Decision, EndedStatus, Goal, Run, RunEvent, RunEventRecord, Worktree } from "@pcc/protocol";
+import type { AccountInfo, AgentEvent, AgentInfo, Approval, Decision, EndedStatus, Goal, Handoff, Run, RunEvent, RunEventRecord, Worktree } from "@pcc/protocol";
 import type { Agent, Command, RunSignal } from "@pcc/types";
+import { Accounts, type Providers } from "./accounts";
 import { config } from "./config";
 import { foldersOverlap } from "./folders";
 import { Goals, type Job, type JobEnd } from "./goals";
+import { HANDOFF_RUNS, writeHandoff } from "./handoff";
 import { logger } from "./logger";
 import { Outbox } from "./outbox";
 import type { Activity, Presence } from "./presence";
-import type { Provider, Turn, TurnResult } from "./provider";
+import type { Turn, TurnResult } from "./provider";
 import { rememberProcess } from "./leftover";
 import { claimNextPending, failInterrupted, readSignals } from "./queue";
 import { sheetCall } from "./sheet-call";
+import { NO_USAGE } from "./turn-process";
 import { commitAll, createWorktree, mergeBack, removeWorktree, repositoryOf } from "./worktrees";
 
 const AGENTS_FRESH_MS = 30_000;
@@ -31,12 +34,13 @@ interface ActiveRun {
 
 export interface RuntimeOptions {
   db: LocalDb;
-  provider: Provider;
+  providers: Providers;
   presence: Presence;
   deviceId: string;
   /** Receives everything that happens, for clients on this computer. */
   publish: (record: RunEventRecord) => void;
   publishGoal: (goal: Goal) => void;
+  publishAccounts: (accounts: AccountInfo[]) => void;
   /** Called when a run ends or stops counting, so the next message need not wait for the next poll. */
   onFree: () => void;
 }
@@ -55,10 +59,12 @@ export class Runtime {
   private readonly held = new Map<string, string[]>();
   private readonly jobs = new Set<Promise<unknown>>();
   readonly goals: Goals;
+  readonly accounts: Accounts;
   private closing = false;
 
   constructor(private readonly options: RuntimeOptions) {
     this.outbox = new Outbox(options.db);
+    this.accounts = new Accounts(options.db, options.providers, options.publishAccounts);
     const isClosing = () => this.closing;
     this.goals = new Goals({
       db: options.db,
@@ -69,6 +75,8 @@ export class Runtime {
       team: () => this.readTeam(),
       hasRoom: () => this.runningCount() < config.maxParallel,
       isFree: (agentId) => !this.user(agentId, []) && !this.held.has(agentId),
+      limitOf: (agentId) => this.accounts.limitOf(agentId),
+      handoff: (agentId, goalId, taskId, session, worktree) => this.jobHandoff(agentId, goalId, taskId, session, worktree),
       occupy: (key, agentId, work) =>
         // `false`, because its next turn has the same key.
         void this.occupy(key, agentId, "", () => work().then(() => false)).then(options.onFree),
@@ -161,14 +169,65 @@ export class Runtime {
       ...agent,
       last_run: this.options.db.listRuns({ agent_id: agent.id, limit: 1 })[0] ?? null,
       worktree: this.options.db.getWorktree(agent.id),
+      account_id: this.accounts.of(agent.id).id,
     }));
   }
 
   /** Makes the agent's next message start a new conversation. */
   forget(agentId: string): boolean {
-    if ([...this.taken.values()].some((place) => place?.agentId === agentId)) return false;
-    this.options.db.saveSession(agentId, "");
+    if (this.isAtWork(agentId)) return false;
+    const { db } = this.options;
+    db.forgetSession(agentId);
+    const placement = db.getPlacement(agentId);
+    if (placement?.handoff) db.savePlacement({ ...placement, handoff: "" });
     return true;
+  }
+
+  /** What the agent's next account would be told. */
+  async handoff(agentId: string): Promise<Handoff> {
+    const { folder, worktree } = await this.agentHere(agentId);
+    const { db } = this.options;
+    const runs = db.conversation(agentId, HANDOFF_RUNS);
+    return { text: await writeHandoff(db, runs, worktree?.cwd ?? folder, worktree), last_run_id: runs.at(-1)?.id ?? null };
+  }
+
+  /** `lastRunId` as in the handoff the owner read, or undefined when there was none to read. */
+  async useAccount(agentId: string, accountId: string, handoff: string, lastRunId?: string | null): Promise<true> {
+    const { name } = await this.agentHere(agentId);
+    const account = this.accounts.get(accountId);
+    // Nothing is awaited from here on, so it can't start to work in between.
+    if (this.isAtWork(agentId)) throw new Error("Not while this agent works. Wait until it is done, or stop it.");
+    if (this.accounts.of(agentId).id === accountId) throw new Error(`${name} uses this account already.`);
+    const { db } = this.options;
+    if (lastRunId !== undefined && (db.conversation(agentId, 1)[0]?.id ?? null) !== lastRunId) {
+      throw new Error(`${name} did more in the meantime, which this record lacks. Cancel and open it again.`);
+    }
+    // Started fresh, the old conversation must not come back with the next change either.
+    if (handoff.trim()) db.saveSession(agentId, "");
+    else db.forgetSession(agentId);
+    db.savePlacement({ agent_id: agentId, account_id: accountId, handoff: handoff.trim() });
+    logger.info("agent changed its account", { agent_id: agentId, provider: account.provider });
+    this.accounts.changed();
+    this.options.onFree();
+    return true;
+  }
+
+  async removeAccount(accountId: string): Promise<{ folder: string }> {
+    const here = await this.agents();
+    return this.accounts.remove(
+      accountId,
+      () => here.some(({ id }) => this.accounts.of(id).id === accountId) || this.activeRuns().some(({ account_id }) => account_id === accountId),
+    );
+  }
+
+  unblockAccount(accountId: string): true {
+    this.accounts.unblock(accountId);
+    this.options.onFree();
+    return true;
+  }
+
+  private isAtWork(agentId: string): boolean {
+    return [...this.taken.values()].some((place) => place?.agentId === agentId);
   }
 
   /** Where the agent works. */
@@ -278,10 +337,10 @@ export class Runtime {
     return !this.repair(command._id) && !this.taken.has(command._id) && this.isFree(agent);
   }
 
-  /** Whether neither the agent nor its folder is in use. */
+  /** Whether neither the agent nor its folder is in use, and its account can work. Messages wait until then. */
   private isFree(agent: Agent): boolean {
     const folder = this.folderOf(agent);
-    return !this.user(agent._id, [folder]) && !this.isHeld(agent._id, folder);
+    return !this.user(agent._id, [folder]) && !this.isHeld(agent._id, folder) && this.accounts.limitOf(agent._id) === null;
   }
 
   /** The agent at work that is `agentId` or uses one of `folders`. */
@@ -409,7 +468,7 @@ export class Runtime {
       return await this.runTurn(run, agent, job);
     } catch (err) {
       logger.error("run failed", { goal_id: goalId, task_id: taskId, error: message(err) });
-      return { status: "failed", text: message(err), limited: false };
+      return { status: "failed", text: message(err), limited: null };
     }
   }
 
@@ -477,20 +536,27 @@ export class Runtime {
 
   /** Runs the agent and records how it ended. */
   private async runTurn(run: Run, agent: Agent, job?: Job): Promise<JobEnd> {
-    const { db, provider } = this.options;
+    const { db, providers } = this.options;
+    const account = this.accounts.of(agent._id);
     const fullAccess = !job && agent.full_access === true;
     let limited = false;
     const ids = { agent_id: agent._id, command_id: run.command_id, run_id: run.id };
-    logger.info("run started", { ...ids, full_access: fullAccess });
+    logger.info("run started", { ...ids, provider: account.provider, full_access: fullAccess });
 
     let result: TurnResult;
     let active: ActiveRun | undefined;
     try {
-      const turn = provider.startTurn({
+      this.changed(run.id, db.setRunAccount(run.id, account.id));
+      // Empty means the owner asked for a new conversation, also instead of the one from the sheet.
+      const session = (job ? job.sessionId : (db.getSession(agent._id) ?? agent.claude_session_id)) || undefined;
+      const canResume = session !== undefined && this.accounts.ofSession(session) === account.id;
+      const handoff = job ? job.handoff : (db.getPlacement(agent._id)?.handoff ?? "");
+      let told = !handoff;
+      const turn = providers[account.provider].startTurn({
+        accountFolder: account.folder,
         cwd: run.cwd,
-        prompt: job?.prompt ?? buildPrompt(agent, run.instruction),
-        // Empty means the owner asked for a new conversation, also instead of the one from the sheet.
-        resumeSessionId: (job ? job.sessionId : (db.getSession(agent._id) ?? agent.claude_session_id)) || undefined,
+        prompt: [handoff, job?.prompt ?? buildPrompt(agent, run.instruction)].filter(Boolean).join("\n\n---\n\n"),
+        resumeSessionId: canResume ? session : undefined,
         fullAccess,
         timeoutMs: job ? config.taskTimeoutMs : config.commandTimeoutMs,
         ...(job && { readOnly: job.readOnly, protect: job.protect, tools: job.tools, budgetUsd: config.taskBudgetUsd }),
@@ -501,7 +567,14 @@ export class Runtime {
         },
         onProcess: (pid) => rememberProcess(db, run.id, pid),
         onEvent: (event) => {
-          if (event.type === "limit") limited = event.blocked;
+          if (event.type === "limit") {
+            limited ||= event.blocked;
+            this.accounts.report(account.id, event);
+          } else if (!told && !job) {
+            // It got as far as reading it. Before that, for example at a limit, the next run has to be told again.
+            told = true;
+            db.savePlacement({ agent_id: agent._id, account_id: account.id, handoff: "" });
+          }
           this.publish(run.id, event, db.addEvent(run.id, event));
         },
         onApproval: (request) => this.ask(run.id, request),
@@ -512,7 +585,7 @@ export class Runtime {
       this.showState(active);
       result = await turn.done;
     } catch (err) {
-      result = { outcome: "failed", text: `Could not run this: ${message(err)}`, denied: [], exitCode: null, costUsd: null };
+      result = { outcome: "failed", text: `Could not run this: ${message(err)}`, denied: [], exitCode: null, usage: NO_USAGE };
     }
 
     clearTimeout(active?.waitTimer);
@@ -521,7 +594,9 @@ export class Runtime {
     const outcome: Outcome | undefined = run.command_id
       ? { command_id: run.command_id, status: status === "done" ? "done" : "failed", result: forSheet(text, result.denied) }
       : undefined;
-    const ended = db.endRun(run.id, { status, result: text }, outcome);
+    const ended = db.endRun(run.id, { status, result: text, usage: result.usage }, outcome);
+    if (status === "done") this.accounts.worked(account.id, run.started_at, limited);
+    this.accounts.changed();
     for (const approval of ended?.cancelled ?? []) this.publish(run.id, { type: "approval_changed", approval });
     if (ended) this.publish(run.id, { type: "run_changed", run: ended.run });
     // Stopped by the owner is an answer already. Everything else that isn't done needs a look.
@@ -532,10 +607,17 @@ export class Runtime {
       status,
       denied_actions: result.denied.length,
       exit_code: result.exitCode,
-      session_cost_usd: result.costUsd,
+      session_cost_usd: result.usage.cost_usd,
     });
     if (outcome) await this.tryFlush();
-    return { status, text, limited };
+    return { status, text, limited: status !== "done" && limited ? (this.accounts.limitOf(agent._id) ?? `The account "${account.name}" reached its usage limit.`) : null };
+  }
+
+  /** For a goal: what the agent did there with another account, or an empty text. */
+  private async jobHandoff(agentId: string, goalId: string, taskId: string | null, session: string | null, worktree: Worktree): Promise<string> {
+    if (!session || this.accounts.ofSession(session) === this.accounts.of(agentId).id) return "";
+    const { db } = this.options;
+    return writeHandoff(db, db.jobConversation(goalId, taskId, HANDOFF_RUNS), worktree.cwd, worktree);
   }
 
   /** Why this agent can't be started, or null. */
@@ -569,6 +651,7 @@ export class Runtime {
       brief: agent.brief ?? "",
       status: agent.status,
       full_access: agent.full_access === true,
+      account_id: "",
       last_run: null,
       worktree: null,
     }));
@@ -673,7 +756,7 @@ function buildPrompt(agent: Agent, instruction: string): string {
   const parts: string[] = [];
   if (agent.brief?.trim()) {
     parts.push(
-      `You are "${agent.agent_name}", a Claude Code agent assigned to this project. Your standing brief:\n${agent.brief.trim()}`,
+      `You are "${agent.agent_name}", an agent assigned to this project. Your standing brief:\n${agent.brief.trim()}`,
     );
   }
   parts.push(`Instruction:\n${instruction}`);

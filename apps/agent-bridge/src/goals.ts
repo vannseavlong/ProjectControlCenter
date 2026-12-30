@@ -24,6 +24,8 @@ export interface Job {
   /** What the owner sees as the message, and what the agent gets. */
   instruction: string;
   prompt: string;
+  /** What comes before the prompt when the session belongs to another account. */
+  handoff: string;
   sessionId: string | null;
   onSession(sessionId: string): void;
   readOnly: boolean;
@@ -35,8 +37,8 @@ export interface Job {
 export interface JobEnd {
   status: EndedStatus;
   text: string;
-  /** The account's usage limit was reached. */
-  limited: boolean;
+  /** Set when the account's usage limit was reached: what the owner has to know. */
+  limited: string | null;
 }
 
 /** What goals need from the runtime. */
@@ -49,6 +51,10 @@ export interface GoalHost {
   hasRoom(): boolean;
   /** Whether the agent has nothing to do. */
   isFree(agentId: string): boolean;
+  /** Why the agent's account can't work now, or null. */
+  limitOf(agentId: string): string | null;
+  /** See `Job.handoff`. */
+  handoff(agentId: string, goalId: string, taskId: string | null, session: string | null, worktree: Worktree): Promise<string>;
   /** Takes the agent and a place until `work` is over, so nobody else gets them in between. */
   occupy(key: string, agentId: string, work: () => Promise<void>): void;
   /** Runs one turn inside of `occupy`. Never rejects. */
@@ -295,6 +301,12 @@ export class Goals {
       if (this.host.closing) return;
       this.settle(id);
       const goal = this.read(id);
+      const next = [...(this.needsManager(goal) ? [goal.manager_id] : []), ...this.startable(goal).map(({ agent_id }) => agent_id)];
+      const limit = next.map((agentId) => this.host.limitOf(agentId)).find((reason) => reason !== null);
+      if (limit) {
+        this.pause(id, limit);
+        continue;
+      }
       const canStart =
         (this.needsManager(goal) && this.host.isFree(goal.manager_id)) || this.startable(goal).some(({ agent_id }) => this.host.isFree(agent_id));
       if (!canStart || !this.host.hasRoom()) continue;
@@ -360,6 +372,7 @@ export class Goals {
       const prompt = planning
         ? planPrompt(goal, manager, members)
         : reviewPrompt(goal, members, await Promise.all(reviewing.map((task) => describeWork(goal, task))));
+      const handoff = await this.host.handoff(manager._id, goalId, null, goal.session_id, goal.worktree!);
       if (this.host.closing || !hasWorkForManager(this.read(goalId))) return; // Stopped in the meantime.
       const end = await this.host.runJob(goalId, {
         agent: manager,
@@ -368,6 +381,7 @@ export class Goals {
         cwd,
         instruction,
         prompt,
+        handoff,
         sessionId: goal.session_id,
         onSession: (sessionId) => this.change(goalId, (goal) => void (goal.session_id = sessionId)),
         readOnly: true,
@@ -385,7 +399,7 @@ export class Goals {
   private afterManager(goalId: string, end: JobEnd, answered: string | null, reviewed: Task[]): void {
     this.change(goalId, (goal) => {
       if (!isOpen(goal)) return;
-      if (end.status !== "done") return pauseFor(goal, `${goal.manager_name} did not finish: ${end.text}`);
+      if (end.status !== "done") return pauseFor(goal, end.limited ?? `${goal.manager_name} did not finish: ${end.text}`);
       goal.summary = end.text;
       // The owner may have written more in the meantime.
       if (answered !== null && goal.message !== null) goal.message = goal.message.slice(answered.length).trim() || null;
@@ -489,6 +503,7 @@ export class Goals {
       try {
         const worktree = task.worktree ?? (await this.makeCopy(goalId, task, source));
         if (!existsSync(worktree.cwd)) throw new Error(`Its copy ${worktree.path} no longer exists.`);
+        const handoff = await this.host.handoff(agent._id, goalId, taskId, task.session_id, worktree);
         if (this.host.closing || this.read(goalId).status !== "running") {
           this.change(goalId, (goal) => {
             const task = taskOf(goal, taskId);
@@ -503,6 +518,7 @@ export class Goals {
           cwd: worktree.cwd,
           instruction: task.feedback ?? `${taskId}: ${task.title}\n\n${task.instructions}`,
           prompt: taskPrompt(goal, task, agent, worktree),
+          handoff,
           sessionId: task.session_id,
           onSession: (sessionId) => this.change(goalId, (goal) => void (taskOf(goal, taskId).session_id = sessionId)),
           readOnly: false,
@@ -512,7 +528,7 @@ export class Goals {
         if (end.status !== "done") {
           // A task goes on with its button, not with a message.
           this.stopTask(goalId, taskId, end.text.replace(/ The conversation is kept: send "continue" to go on\.$/, ""));
-          if (end.limited && isOpen(this.read(goalId))) this.pause(goalId, "Your Claude account reached its usage limit. Let the goal go on when it is available again.");
+          if (end.limited && isOpen(this.read(goalId))) this.pause(goalId, end.limited);
           return;
         }
         if (await isDirty(worktree)) await commitAll(worktree, `${taskId}: ${task.title}`);
