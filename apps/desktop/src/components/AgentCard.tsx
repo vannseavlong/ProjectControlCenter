@@ -39,6 +39,7 @@ export function AgentCard({ agent, state, text, onText, onSend, onOpen, blocked,
         </span>
         <span className="block truncate text-xs text-muted-foreground">
           {agent.project_name ?? "Unknown project"}
+          {agent.worktree ? ", own copy" : ""}
           {agent.full_access ? ", full access" : ""}
         </span>
         {run ? (

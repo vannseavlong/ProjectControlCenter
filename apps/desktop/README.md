@@ -1,6 +1,7 @@
 # Desktop app
 
-The command center on your own computer: agents by project, live conversations, approvals, menu bar and notifications.
+The command center on your own computer: agents by project, live conversations, approvals, own
+copies of a project for each agent, their changes, files and a terminal, menu bar and notifications.
 It is a [Tauri](https://tauri.app) window around the agent runtime ([apps/agent-bridge](../agent-bridge/README.md)).
 Agents run in the runtime, never in here, so closing or quitting the app does not stop them.
 
@@ -28,6 +29,31 @@ others needs an Apple Developer account. The app contains Node and the bridge, s
 3. Press **Start the runtime**. It goes on after the app quits, until "Stop runtime" or a restart of the computer.
    Its log is `~/.pcc/logs/bridge.log`.
 
+## Several agents in one project
+
+Two agents never work in the same folder at once. To let them, open an agent, choose **Changes** and **Give it its own
+copy**: a Git worktree in `~/.pcc/worktrees`, on a branch such as `agent/ada`.
+
+- The copy starts from the last commit. Files that Git ignores are not in it: the agent has to install packages, and
+  `.env` files have to be copied by you if it needs them. The project's `.claude/settings.local.json` is usually
+  ignored too, so commands you allowed there are asked for again.
+- The agent starts a new conversation there.
+- **Commit all** and **Merge** are yours, in the Changes tab. A merge goes into the branch the copy started from, in your
+  project folder, and pushes nothing. It is refused while that folder has uncommitted changes, is on another branch, or an
+  agent works in it. On a conflict nothing changes; ask the agent to merge that branch into its own and solve it.
+- The project's Git hooks do not run for these two, because an agent can edit them. Run your checks before you push.
+- A merge is refused when it would overwrite files that Git ignores or does not watch, such as your `.env`.
+- Git filters set up in your repository's own configuration still run. If one starts a script from the project, an agent
+  could have changed that script.
+- **Remove copy** is refused while something is not committed, or has commits that are on no branch. Commits that were not merged stay on their branch.
+- A copy keeps agents out of each other's way. It is no wall: a command you allow can still reach everything you can.
+
+## Updating the app
+
+Quit it, replace it in Applications and open it. A runtime started by the older version still runs: the app offers to
+stop it, then start the new one. The new version changes the local database, and older versions refuse to open it
+afterwards. A copy from before is `~/.pcc/backups/before-version-2.db`.
+
 ## Good to know
 
 - Messages sent here go straight to the runtime and are not in the Google Sheet, so the portal shows the agent as
@@ -53,6 +79,7 @@ cd apps/desktop/src-tauri && cargo test
 | `src/lib/state.ts` | Everything on screen, as one pure reducer |
 | `src-tauri/src/connection.rs` | Passes lines between the window and the runtime's socket |
 | `src-tauri/src/watcher.rs` | Menu bar and notifications, on a connection of its own |
+| `src-tauri/src/terminal.rs` | Your own shells. Agents have no way to them, and they end with the app |
 | `src-tauri/src/launcher.rs` | Starts the bundled runtime |
 | `scripts/bundle-runtime.mjs` | Packs Node, the bridge and SQLite into the app |
 

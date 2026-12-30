@@ -33,6 +33,8 @@ export const config = {
   maxResultLength: envInt("AGENT_BRIDGE_MAX_RESULT_LENGTH", 40_000),
   /** Override only if `claude` isn't on PATH under its usual name — not expected day-to-day. */
   claudeBin: process.env.AGENT_BRIDGE_CLAUDE_BIN ?? "claude",
+  /** `off` runs agents' commands without Claude's sandbox. They then ask unless Claude's settings allow them. */
+  sandbox: process.env.AGENT_BRIDGE_SANDBOX !== "off",
   /** Wait between SIGINT, SIGTERM and SIGKILL when a run passes its time limit. */
   killGraceMs: envInt("AGENT_BRIDGE_KILL_GRACE_MS", 10_000),
   /** How long to wait for output after the CLI has exited. A program it left behind can hold it open. */

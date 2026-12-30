@@ -59,15 +59,30 @@ describe("file", () => {
     const run = newRun();
     db.close();
     const raw = new Database(path);
+    const version = raw.pragma("user_version", { simple: true }) as number;
     raw.pragma("user_version = 99");
     raw.close();
     expect(() => openLocalDb(path)).toThrow(/newer version.*99/);
     const again = new Database(path);
     expect(again.pragma("user_version", { simple: true })).toBe(99);
-    again.pragma("user_version = 1");
+    again.pragma(`user_version = ${version}`);
     again.close();
     db = openLocalDb(path);
     expect(db.getRun(run.id)).toEqual(run);
+  });
+
+  it("keeps a copy from before an update", () => {
+    const old = join(folder, "old.db");
+    openLocalDb(old).close();
+    const raw = new Database(old);
+    raw.exec("DROP TABLE worktrees; CREATE TABLE note (x); INSERT INTO note VALUES (7)");
+    raw.pragma("user_version = 1");
+    raw.close();
+    openLocalDb(old).close();
+    const copy = new Database(join(folder, "backups", "before-version-2.db"), { readonly: true });
+    expect(copy.pragma("user_version", { simple: true })).toBe(1);
+    expect(copy.prepare("SELECT x FROM note").get()).toEqual({ x: 7 });
+    copy.close();
   });
 
   it("changes nothing when a migration fails", () => {

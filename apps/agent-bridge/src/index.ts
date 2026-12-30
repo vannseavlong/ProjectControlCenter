@@ -2,9 +2,11 @@ import { join } from "node:path";
 import { prepareDeviceTables } from "@pcc/db";
 import { openLocalDb, type LocalDb } from "@pcc/local-db";
 import { PROTOCOL_VERSION } from "@pcc/protocol";
+import { listChanges, showDiff } from "./changes";
 import { claudeProvider } from "./claude-provider";
 import { config } from "./config";
 import { acquireDeviceLock, devicePlatform, loadDeviceId } from "./device";
+import { listFolder, readText } from "./files";
 import { importStateFiles } from "./import-state";
 import { recover } from "./leftover";
 import { localApiPath, startLocalApi, type LocalApi } from "./local-api";
@@ -144,6 +146,20 @@ async function main(): Promise<void> {
       "runs.events": ({ run_id, after_seq }) => db.listEvents(run_id, after_seq),
       "runs.stop": ({ run_id }) => running.stop(run_id),
       "approvals.answer": ({ approval_id, decision }) => running.answer(approval_id, decision),
+      "worktrees.create": ({ agent_id }) => running.createWorktree(agent_id),
+      "worktrees.remove": ({ agent_id }) => running.removeWorktree(agent_id),
+      "worktrees.commit": ({ agent_id, message }) => running.commitWorktree(agent_id, message),
+      "worktrees.merge": ({ agent_id, base }) => running.mergeWorktree(agent_id, base),
+      "changes.list": async ({ agent_id }) => {
+        const { cwd, worktree } = await running.workspace(agent_id);
+        return listChanges(cwd, worktree);
+      },
+      "changes.diff": async ({ agent_id, path }) => {
+        const { cwd, worktree } = await running.workspace(agent_id);
+        return showDiff(cwd, worktree, path);
+      },
+      "files.list": async ({ agent_id, path }) => listFolder((await running.workspace(agent_id)).cwd, path),
+      "files.read": async ({ agent_id, path }) => readText((await running.workspace(agent_id)).cwd, path),
       shutdown: () => {
         // After the answer is on its way.
         setImmediate(() => {

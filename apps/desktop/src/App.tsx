@@ -3,7 +3,7 @@ import { Button, cn, StatusDot } from "@pcc/ui";
 import { RefreshCw, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AgentCard } from "./components/AgentCard";
-import { AgentPane } from "./components/AgentPane";
+import { AgentPane, type AgentView } from "./components/AgentPane";
 import { Approvals } from "./components/Approvals";
 import { PortalLink } from "./components/PortalLink";
 import { Sidebar } from "./components/Sidebar";
@@ -31,6 +31,9 @@ export function App() {
   /** Unsent messages by agent. */
   const [texts, setTexts] = useState<Record<string, string>>({});
 
+  /** The tab in front, by agent. */
+  const [views, setViews] = useState<Record<string, AgentView>>({});
+
   const online = state.connection === "open";
   const agents = knownAgents(state);
   const current = agents.find(({ id }) => id === selected);
@@ -52,7 +55,7 @@ export function App() {
   if (state.connection === "connecting") return null; // Takes a moment only.
   // Before the first connection there is nothing to show. Later the last known state stays on screen.
   if (!online && (!state.status || !supported)) return <StartRuntime />;
-  if (!supported) return <TooOld />;
+  if (!supported) return <TooOld onStop={(state.status?.protocol ?? 0) >= 2 ? runtime.shutdown : null} />;
 
   return (
     <div className="starfield-backdrop grid h-full grid-cols-[15rem_minmax(0,1fr)_21rem] grid-rows-[auto_minmax(0,1fr)_auto]">
@@ -66,6 +69,8 @@ export function App() {
         ) : current ? (
           <AgentPane
             key={current.id}
+            view={views[current.id] ?? "Conversation"}
+            onView={(view) => setViews((all) => ({ ...all, [current.id]: view }))}
             agent={current}
             runtime={runtime}
             text={texts[current.id] ?? ""}
@@ -211,14 +216,29 @@ function UsageLimit({ limit, now }: { limit: Limit | null; now: number }) {
   );
 }
 
-function TooOld() {
+/** `onStop` is null for a bridge from before the desktop app, which can't be stopped from here. */
+function TooOld({ onStop }: { onStop: (() => Promise<void>) | null }) {
+  const [stopping, setStopping] = useState(false);
   return (
     <div className="flex h-full items-center justify-center p-6">
       <div className="max-w-md space-y-3">
-        <h1 className="text-lg font-semibold">The running bridge is too old for this app</h1>
+        <h1 className="text-lg font-semibold">The running agent runtime is older than this app</h1>
         <p className="text-sm text-muted-foreground">
-          Stop the agent-bridge you started in a terminal. After that this app can start its own.
+          {onStop
+            ? "Stop it, then start the new one. Agents that work finish first, waiting ones end and keep their conversation."
+            : "Stop the agent-bridge you started in a terminal. After that this app can start its own."}
         </p>
+        {onStop ? (
+          <Button
+            disabled={stopping}
+            onClick={() => {
+              setStopping(true);
+              onStop().catch(() => setStopping(false));
+            }}
+          >
+            {stopping ? "Stopping when agents are done…" : "Stop the old one"}
+          </Button>
+        ) : null}
       </div>
     </div>
   );

@@ -20,6 +20,11 @@ export interface Runtime {
   stop(runId: string): Promise<boolean>;
   answer(approvalId: string, decision: Decision): Promise<boolean>;
   forget(agentId: string): Promise<boolean>;
+  createWorktree(agentId: string): Promise<void>;
+  /** Returns the branches with commits the project folder does not have. */
+  removeWorktree(agentId: string): Promise<string[]>;
+  /** Any other request, see `RuntimeMethods`. */
+  call<M extends RuntimeMethod>(method: M, params: RuntimeMethods[M]["params"]): Promise<RuntimeMethods[M]["result"]>;
   shutdown(): Promise<void>;
 }
 
@@ -89,7 +94,17 @@ export function useRuntime(): Runtime {
       },
       stop: (runId: string) => call("runs.stop", { run_id: runId }),
       answer: (approvalId: string, decision: Decision) => call("approvals.answer", { approval_id: approvalId, decision }),
+      createWorktree: async (agentId: string) => {
+        // Shown right away: the list of agents needs the sheet, and that may be out of reach.
+        dispatch({ type: "worktree", agentId, worktree: await call("worktrees.create", { agent_id: agentId }) });
+      },
+      removeWorktree: async (agentId: string) => {
+        const { kept_branches } = await call("worktrees.remove", { agent_id: agentId });
+        dispatch({ type: "worktree", agentId, worktree: null });
+        return kept_branches;
+      },
       forget: (agentId: string) => call("agents.forget", { agent_id: agentId }),
+      call,
       shutdown: async () => {
         await call("shutdown", {});
       },

@@ -1,6 +1,6 @@
 # PCC multi-agent desktop: technical audit and proposal
 
-Date: 2026-12-28. Audited: `origin/main` at `dbcaff4`. Status: approved 2026-12-29. Phases 0 to 2 are in `Tasks/4-testing` (PCC-17 to PCC-19).
+Date: 2026-12-28. Audited: `origin/main` at `dbcaff4`. Status: approved 2026-12-29. Phases 0 to 3 are in `Tasks/4-testing` (PCC-17 to PCC-20).
 
 Evidence labels: **tested** (run during this audit), **code** (read in the source), **docs** (vendor page), **unverified**.
 

@@ -3,6 +3,7 @@ import type { Shell } from "./shell";
 
 const RETRY_MS = 2_000;
 const REQUEST_TIMEOUT_MS = 40_000; // The runtime itself gives the sheet 30 s.
+const GIT_TIMEOUT_MS = 15 * 60_000; // Git can be slow in a large project, and goes on anyway.
 
 interface Waiting {
   resolve: (result: never) => void;
@@ -51,7 +52,7 @@ export class RuntimeClient {
       const timer = setTimeout(() => {
         this.waiting.delete(id);
         reject(new Error("The agent runtime did not answer in time."));
-      }, REQUEST_TIMEOUT_MS);
+      }, method.startsWith("worktrees.") ? GIT_TIMEOUT_MS : REQUEST_TIMEOUT_MS);
       this.waiting.set(id, { resolve, reject, timer });
       this.shell.sendLine(JSON.stringify({ id, method, params })).catch((err: unknown) => {
         this.waiting.delete(id);

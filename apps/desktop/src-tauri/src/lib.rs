@@ -7,6 +7,7 @@ compile_error!("The Windows version still needs a connection through a named pip
 mod connection;
 mod launcher;
 mod paths;
+mod terminal;
 mod watcher;
 
 use std::process::Command;
@@ -93,11 +94,17 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show_window(app)))
         .plugin(tauri_plugin_notification::init())
         .manage(connection::Connection::default())
+        .manage(terminal::Terminals::default())
         .invoke_handler(tauri::generate_handler![
             connection::connect,
             connection::send_line,
             launcher::runtime_info,
             launcher::start_runtime,
+            terminal::terminal_open,
+            terminal::terminal_write,
+            terminal::terminal_shown,
+            terminal::terminal_resize,
+            terminal::terminal_close,
             open_url
         ])
         .setup(|app| Ok(set_up_tray(app)?))

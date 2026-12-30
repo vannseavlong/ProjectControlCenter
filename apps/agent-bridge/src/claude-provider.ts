@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import type { AgentEvent, Decision } from "@pcc/protocol";
 import { config } from "./config";
 import { logger } from "./logger";
+import { agentEnv, agentSettings } from "./sandbox";
 import type { Provider, Turn, TurnOptions, TurnResult } from "./provider";
 
 /*
@@ -30,6 +31,7 @@ const NEEDED_FLAGS = [
   "--permission-prompt-tool",
   "--session-id",
   "--resume",
+  "--settings",
 ];
 
 export const claudeProvider: Provider = { id: "claude", verify, startTurn };
@@ -113,6 +115,7 @@ class Launch {
   ) {
     this.child = spawn(config.claudeBin, cliArgs(options.fullAccess, sessionArgs), {
       cwd: options.cwd,
+      env: agentEnv(),
       stdio: "pipe",
       // Own process group, so Ctrl-C in the bridge's terminal doesn't also cut off the agent.
       detached: process.platform !== "win32",
@@ -264,7 +267,7 @@ class Launch {
     this.clock.pause();
     const { tool, input } = request;
     const asked = safely("onApproval", () =>
-      this.options.onApproval({ requestId, tool, detail: describeInput(tool, input) }),
+      this.options.onApproval({ requestId, tool: toolLabel(tool, input), detail: describeInput(tool, input) }),
     );
     // Nobody knows about the request, so nobody would ever answer it.
     if (!asked) this.answer(requestId, "deny");
@@ -396,7 +399,7 @@ class WorkClock {
 function cliArgs(fullAccess: boolean, sessionArgs: string[]): string[] {
   const permissionArgs = fullAccess
     ? ["--permission-mode", "bypassPermissions"]
-    : ["--permission-mode", "acceptEdits", "--permission-prompt-tool", "stdio"];
+    : ["--permission-mode", "acceptEdits", "--permission-prompt-tool", "stdio", "--settings", agentSettings()];
   return [
     "-p",
     ...["--input-format", "stream-json", "--output-format", "stream-json"],
@@ -489,13 +492,21 @@ function isoTime(epochSeconds: unknown): string | null {
  * nothing: other tools may send theirs somewhere.
  */
 function describeInput(tool: string, input: Json): string {
-  const fields = Object.entries(input).filter(([name]) => tool !== "Bash" || name !== "description");
+  const shownElsewhere = (name: string) => name === "description" || (name === OUTSIDE && input[OUTSIDE] === true);
+  const fields = Object.entries(input).filter(([name]) => tool !== "Bash" || !shownElsewhere(name));
   const [name, value] = fields[0] ?? [];
-  const isPlain = fields.length === 1 && ["command", "file_path", "url"].includes(name ?? "");
+  const isPlain = fields.length === 1 && ["command", "file_path", "url", "host"].includes(name ?? "");
   return isPlain && typeof value === "string" && value ? value : JSON.stringify(input);
 }
 
-const deniedLabel = (tool: string, input: Json) => `${tool}: ${describeInput(tool, input).slice(0, DENIED_LENGTH)}`;
+const OUTSIDE = "dangerouslyDisableSandbox";
+
+function toolLabel(tool: string, input: Json): string {
+  if (tool === "SandboxNetworkAccess") return "Network access";
+  return tool === "Bash" && input[OUTSIDE] === true ? "Bash outside the sandbox" : tool;
+}
+
+const deniedLabel = (tool: string, input: Json) => `${toolLabel(tool, input)}: ${describeInput(tool, input).slice(0, DENIED_LENGTH)}`;
 
 function endedNormally(result: Json): boolean {
   return result.is_error !== true && result.subtype === "success" && !/^aborted/.test(String(result.terminal_reason));

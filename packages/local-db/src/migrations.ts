@@ -63,7 +63,21 @@ const MIGRATIONS = [
     started TEXT NOT NULL
   ) STRICT;
   `,
+  `
+  CREATE TABLE worktrees (
+    agent_id TEXT NOT NULL PRIMARY KEY,
+    source TEXT NOT NULL,
+    path TEXT NOT NULL UNIQUE,
+    cwd TEXT NOT NULL,
+    git_dir TEXT NOT NULL,
+    branch TEXT NOT NULL,
+    base TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  ) STRICT;
+  `,
 ];
+
+export const LATEST = MIGRATIONS.length;
 
 export function migrate(db: Database.Database): void {
   const version = db.pragma("user_version", { simple: true }) as number;

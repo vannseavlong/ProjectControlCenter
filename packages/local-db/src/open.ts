@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, closeSync, existsSync, openSync } from "node:fs";
-import type { AgentEvent, Approval, ApprovalStatus, Run } from "@pcc/protocol";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
+import type { AgentEvent, Approval, ApprovalStatus, Run, Worktree } from "@pcc/protocol";
 import Database from "better-sqlite3";
 import { backUp } from "./backup";
-import { migrate } from "./migrations";
+import { LATEST, migrate } from "./migrations";
 import type { LocalDb, Outcome, ProcessRecord } from "./types";
 
 const RUN =
@@ -12,12 +13,25 @@ const APPROVAL = "id, run_id, agent_id, tool, detail, status, created_at, answer
 
 const now = () => new Date().toISOString();
 
+/** An older program can't read the file after a migration, so a copy from before is kept. */
+function keepOldVersion(db: Database.Database, path: string): void {
+  const version = db.pragma("user_version", { simple: true }) as number;
+  if (version === 0 || version >= LATEST) return;
+  const folder = join(dirname(path), "backups");
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const copy = join(folder, `before-version-${LATEST}.db`);
+  rmSync(copy, { force: true }); // From an update that did not finish.
+  closeSync(openSync(copy, "wx", 0o600));
+  db.prepare("VACUUM INTO ?").run(copy);
+}
+
 function openFile(path: string): Database.Database {
   closeSync(openSync(path, "a", 0o600));
   // SQLite gives new -wal and -shm files the mode of the database. Old ones may have another mode.
   for (const file of [path, `${path}-wal`, `${path}-shm`]) if (existsSync(file)) chmodSync(file, 0o600);
   const db = new Database(path, { timeout: 5_000 });
   try {
+    keepOldVersion(db, path);
     migrate(db);
     db.pragma("journal_mode = WAL");
     db.pragma("synchronous = FULL"); // An agent's answer may exist only here.
@@ -88,6 +102,13 @@ export function openLocalDb(path: string): LocalDb {
   );
   const selectProcesses = db.prepare<[], ProcessRecord>("SELECT run_id, pid, started FROM processes ORDER BY rowid");
   const removeProcess = db.prepare<[string]>("DELETE FROM processes WHERE run_id = ?");
+
+  const selectWorktree = db.prepare<[string], Worktree>("SELECT * FROM worktrees WHERE agent_id = ?");
+  const insertWorktree = db.prepare<[Worktree]>(
+    `INSERT INTO worktrees (agent_id, source, path, cwd, git_dir, branch, base, created_at)
+     VALUES (@agent_id, @source, @path, @cwd, @git_dir, @branch, @base, @created_at)`,
+  );
+  const removeWorktree = db.prepare<[string]>("DELETE FROM worktrees WHERE agent_id = ?");
 
   function existingRun(id: string): Run {
     const run = selectRun.get(id);
@@ -192,6 +213,10 @@ export function openLocalDb(path: string): LocalDb {
 
     getSession: (agentId) => selectSession.get(agentId)?.session_id ?? null,
     saveSession: (agentId, sessionId) => void upsertSession.run(agentId, sessionId),
+
+    getWorktree: (agentId) => selectWorktree.get(agentId) ?? null,
+    createWorktree: (worktree) => void insertWorktree.run(worktree),
+    deleteWorktree: (agentId) => void removeWorktree.run(agentId),
 
     saveOutcome: (outcome) => void upsertOutcome.run(outcome),
     listOutcomes: () => selectOutcomes.all(),

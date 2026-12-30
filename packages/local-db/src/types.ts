@@ -1,4 +1,4 @@
-import type { AgentEvent, Approval, Decision, EndedStatus, Run, RunEventRecord, RunStatus } from "@pcc/protocol";
+import type { AgentEvent, Approval, Decision, EndedStatus, Run, RunEventRecord, RunStatus, Worktree } from "@pcc/protocol";
 
 /** How a portal message ended. Kept until the sheet has it. */
 export interface Outcome {
@@ -56,6 +56,10 @@ export interface LocalDb {
   getSession(agentId: string): string | null;
   /** An empty id means: start a new one. */
   saveSession(agentId: string, sessionId: string): void;
+
+  getWorktree(agentId: string): Worktree | null;
+  createWorktree(worktree: Worktree): void;
+  deleteWorktree(agentId: string): void;
 
   /** Replaces an earlier outcome of the same command. */
   saveOutcome(outcome: Outcome): void;
