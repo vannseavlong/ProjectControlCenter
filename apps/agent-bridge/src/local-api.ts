@@ -75,6 +75,10 @@ function wholeNumber(fields: Fields, name: string, min: number): number {
 const readParams: { [M in RuntimeMethod]: (fields: Fields) => RuntimeMethods[M]["params"] } = {
   status: () => ({}),
   subscribe: () => ({}),
+  shutdown: () => ({}),
+  "agents.list": (fields) => ({ fresh: fields.fresh === true }),
+  "agents.forget": (fields) => ({ agent_id: text(fields, "agent_id") }),
+  "runs.start": (fields) => ({ agent_id: text(fields, "agent_id"), instruction: text(fields, "instruction") }),
   "runs.list": (fields) => ({
     ...(fields.limit !== undefined && { limit: wholeNumber(fields, "limit", 1) }),
     ...(fields.agent_id !== undefined && { agent_id: text(fields, "agent_id") }),

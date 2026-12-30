@@ -62,6 +62,8 @@ apps/
                   composes packages/db + packages/ui + packages/types together.
   agent-bridge/   Local daemon. Polls command_queue
                   and drives Claude Code sessions on the user's machine — see agent-bridge.md.
+  desktop/        Tauri app for macOS (Vite + React, thin Rust shell in src-tauri). A client of the bridge's
+                  socket, and ships the bridge with it. See its README. Not part of `pnpm build`.
 packages/
   types/          Shared TS interfaces: Project, Agent, PingLog, Command, SettingRow + their enum
                   unions. Zero runtime dependencies — this is the leaf of the dependency graph.
@@ -79,6 +81,7 @@ packages/
                   no data-fetching, no @pcc/types import (see boundaries below).
   protocol/       Messages between the bridge and clients on the same computer, such as the desktop app. Types only.
   local-db/       SQLite store of the bridge (~/.pcc/pcc.db): runs, events, approvals, sessions. Needs Node 22.
+  theme/          The Mission Control CSS variables and HUD classes, for apps/web and apps/desktop.
   config/         Shared tsconfig.base.json, ESLint flat configs, Tailwind preset.
 ```
 
@@ -101,6 +104,8 @@ These were deliberate design constraints from scaffolding, not incidental:
 - **One writer per sheet row.** lsdb reads a row and writes the whole row back, so two writers lose edits and a
   "claim" is not atomic. Only a computer's own bridge writes its `devices` row, and the bridge never writes `agents`.
   The portal only adds `run_signals` rows (allow, deny, stop), and the bridge only reads them.
+- **`apps/desktop`** depends on `protocol`, `ui` and `theme` only. It never reads the sheet or runs agents itself:
+  the bridge does both. Its window loads nothing from the network.
 - **`apps/agent-bridge`** depends on `packages/db`, `local-db`, `protocol` and `types` only — never on
   `apps/web`. `packages/local-db` depends on `protocol` only. High-frequency agent data goes there, not in the sheet.
 

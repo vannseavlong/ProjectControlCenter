@@ -15,6 +15,7 @@
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
     "@pcc/db": "workspace:*",
+    "@pcc/theme": "workspace:*",
     "@pcc/types": "workspace:*",
     "@pcc/ui": "workspace:*",
     "@tanstack/query-async-storage-persister": "^5.108.7",

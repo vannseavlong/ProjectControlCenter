@@ -1,4 +1,4 @@
-import type { AgentEvent, Approval, Decision, Run, RunEventRecord, RunStatus } from "@pcc/protocol";
+import type { AgentEvent, Approval, Decision, EndedStatus, Run, RunEventRecord, RunStatus } from "@pcc/protocol";
 
 /** How a portal message ended. Kept until the sheet has it. */
 export interface Outcome {
@@ -18,13 +18,18 @@ export interface ProcessRecord {
 
 /** Agent activity of this computer. One process writes it. Everything is synchronous. */
 export interface LocalDb {
-  createRun(run: Pick<Run, "agent_id" | "agent_name" | "command_id" | "instruction" | "cwd">): Run;
+  /** `running` unless told otherwise. */
+  createRun(
+    run: Pick<Run, "agent_id" | "agent_name" | "command_id" | "instruction" | "cwd"> & { status?: "queued" | "running" },
+  ): Run;
   getRun(id: string): Run | null;
   /** The newest run of a portal message. */
   findRunOfCommand(commandId: string): Run | null;
   /** Newest first. Default limit 50. */
   listRuns(filter?: { limit?: number; agent_id?: string; status?: RunStatus[] }): Run[];
   setRunSession(id: string, sessionId: string): Run;
+  /** Starts a queued run: from now on it is `running`, in `cwd`. */
+  startRun(id: string, cwd: string): Run;
   setRunStatus(id: string, status: "running" | "waiting"): Run;
   /**
    * Ends a run once: sets `ended_at`, cancels its pending approvals, forgets its process, and stores
@@ -32,7 +37,7 @@ export interface LocalDb {
    */
   endRun(
     id: string,
-    end: { status: Exclude<RunStatus, "running" | "waiting">; result: string },
+    end: { status: EndedStatus; result: string },
     outcome?: Outcome,
   ): { run: Run; cancelled: Approval[] } | null;
 
@@ -49,6 +54,7 @@ export interface LocalDb {
   pendingApprovals(): Approval[];
 
   getSession(agentId: string): string | null;
+  /** An empty id means: start a new one. */
   saveSession(agentId: string, sessionId: string): void;
 
   /** Replaces an earlier outcome of the same command. */

@@ -1,39 +1,17 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
 import { Square } from "lucide-react";
-import { Button, Card } from "@pcc/ui";
+import { ApprovalQuestion, Button, Card, useSettled } from "@pcc/ui";
 import type { Agent, Device, PendingApproval } from "@pcc/types";
 import { useRunSignal } from "@/hooks/useRunSignal";
 import { RefusedError } from "@/lib/api-client";
 import { currentRun, type CurrentRun } from "@/lib/devices";
 import { formatRelativeTime } from "@/lib/format";
-import { revealHidden } from "@/lib/untrusted-text";
 
 /** A computer looks for answers every 10 s. After this long, "about 10 seconds" is no longer true. */
 const PICKUP_LATE_MS = 60_000;
 
-/** How long the buttons rest after the questions moved, so a click meant for one can't hit the next. */
-const SETTLE_MS = 1_000;
-
 const BUTTON_CLASS = "min-h-11 sm:min-h-9";
-
-/** Text written by an agent, exactly as it is. The override keeps right-to-left letters from reordering a command. */
-function UntrustedText({ text }: { text: string }) {
-  return (
-    <span dir="ltr" className="[unicode-bidi:bidi-override]">
-      {revealHidden(text).map((part, index) =>
-        part.escaped ? (
-          <mark key={index} className="rounded-sm bg-status-sleeping/20 text-status-sleeping">
-            {part.text}
-          </mark>
-        ) : (
-          part.text
-        ),
-      )}
-    </span>
-  );
-}
 
 /** What became of a click. The computer's next report, not this, shows that an answer took effect. */
 function SignalStatus({ signal, run, now }: { signal: ReturnType<typeof useRunSignal>; run: CurrentRun; now: number }) {
@@ -60,41 +38,6 @@ function SignalStatus({ signal, run, now }: { signal: ReturnType<typeof useRunSi
   );
 }
 
-/** Whether all of a scrolling box has been in view. Measured, because only the browser knows how text wraps. */
-function useSeenToEnd() {
-  const boxRef = useRef<HTMLPreElement>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
-  const [seen, setSeen] = useState(false);
-
-  useEffect(() => {
-    const box = boxRef.current;
-    const content = contentRef.current;
-    if (!box || !content) return;
-    const check = () => {
-      if (box.scrollTop + box.clientHeight >= box.scrollHeight - 2) setSeen(true);
-    };
-    const observer = new ResizeObserver(check); // Also reports once at the start.
-    observer.observe(content);
-    box.addEventListener("scroll", check, { passive: true });
-    return () => {
-      observer.disconnect();
-      box.removeEventListener("scroll", check);
-    };
-  }, []);
-
-  return { boxRef, contentRef, seen };
-}
-
-/** False for a moment after `key` changes. */
-function useSettled(key: string): boolean {
-  const [settledKey, setSettledKey] = useState<string | null>(null);
-  useEffect(() => {
-    const timer = setTimeout(() => setSettledKey(key), SETTLE_MS);
-    return () => clearTimeout(timer);
-  }, [key]);
-  return settledKey === key;
-}
-
 interface ApprovalProps {
   agentId: string;
   approval: PendingApproval;
@@ -105,51 +48,39 @@ interface ApprovalProps {
 
 function Approval({ agentId, approval, run, settled, now }: ApprovalProps) {
   const signal = useRunSignal();
-  const { boxRef, contentRef, seen } = useSeenToEnd();
   const disabled = !run.online || !settled || signal.isPending || signal.isSuccess;
   const answer = (kind: "allow" | "deny") => signal.mutate({ agent_id: agentId, kind, target_id: approval.id });
 
   return (
-    <li className="space-y-3 rounded-md border border-border p-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h3 className="min-w-0 break-all font-mono text-sm font-medium">
-          <UntrustedText text={approval.tool} />
-        </h3>
-        <span className="text-xs text-muted-foreground">Asked {formatRelativeTime(approval.at, now)}</span>
-      </div>
-      <pre
-        ref={boxRef}
-        tabIndex={0}
-        role="region"
-        aria-label="What the agent wants to do"
-        className="max-h-72 overflow-y-auto whitespace-pre-wrap rounded-md bg-muted p-3 font-mono text-xs [overflow-wrap:anywhere] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-      >
-        <div ref={contentRef}>
-          <UntrustedText text={approval.detail} />
-        </div>
-      </pre>
-      {approval.cut ? (
-        <p className="text-sm text-muted-foreground">
-          This is only the beginning, the rest is too long to show here. To read and allow it, run{" "}
-          <code className="font-mono text-xs text-foreground [overflow-wrap:anywhere]">
-            pnpm --filter @pcc/agent-bridge watch
-          </code>{" "}
-          on {run.device.name}.
-        </p>
-      ) : seen ? null : (
-        <p className="text-sm text-muted-foreground">There is more below. Scroll to the end before you allow it.</p>
-      )}
-      <div className="flex flex-wrap gap-2">
-        {approval.cut ? null : (
-          <Button className={BUTTON_CLASS} disabled={disabled || !seen} onClick={() => answer("allow")}>
-            Allow once
-          </Button>
+    <li>
+      <ApprovalQuestion tool={approval.tool} detail={approval.detail} asked={`Asked ${formatRelativeTime(approval.at, now)}`}>
+        {(seen) => (
+          <>
+            {approval.cut ? (
+              <p className="text-sm text-muted-foreground">
+                This is only the beginning, the rest is too long to show here. To read and allow it, run{" "}
+                <code className="font-mono text-xs text-foreground [overflow-wrap:anywhere]">
+                  pnpm --filter @pcc/agent-bridge watch
+                </code>{" "}
+                on {run.device.name}.
+              </p>
+            ) : seen ? null : (
+              <p className="text-sm text-muted-foreground">There is more below. Scroll to the end before you allow it.</p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              {approval.cut ? null : (
+                <Button className={BUTTON_CLASS} disabled={disabled || !seen} onClick={() => answer("allow")}>
+                  Allow once
+                </Button>
+              )}
+              <Button variant="secondary" className={BUTTON_CLASS} disabled={disabled} onClick={() => answer("deny")}>
+                Deny
+              </Button>
+            </div>
+            <SignalStatus signal={signal} run={run} now={now} />
+          </>
         )}
-        <Button variant="secondary" className={BUTTON_CLASS} disabled={disabled} onClick={() => answer("deny")}>
-          Deny
-        </Button>
-      </div>
-      <SignalStatus signal={signal} run={run} now={now} />
+      </ApprovalQuestion>
     </li>
   );
 }

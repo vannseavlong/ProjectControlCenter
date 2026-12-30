@@ -24,6 +24,7 @@ flowchart TB
     subgraph local["Each of your computers"]
         Bridge["agent-bridge daemon"] --> CLI["Claude Code CLI<br/>up to 3 at once"]
         Bridge --> Local[("SQLite in ~/.pcc")]
+        Desktop["Desktop app (macOS)"] <-->|"private socket, live"| Bridge
     end
 
     UI <-->|"session cookie, polled every 45 s"| API
@@ -197,8 +198,8 @@ backend does not call it either.
 | Agent messages from the portal | Built: message route, queue, result polling, daemon. In use: unknown | `api/agents/[id]/message`, `apps/agent-bridge` |
 | Several computers, agent status, parallel agents | Built 2026-12-29. Not yet run against the production sheet | `apps/agent-bridge`, `lib/devices.ts`, `api/devices` |
 | Allow, deny or stop an agent from the portal | Built 2026-12-29. Not yet run against the production sheet | `api/run-signals`, `apps/agent-bridge/src/runtime.ts` |
-| Live agent output | On the computer only: `pnpm --filter @pcc/agent-bridge watch` | `packages/protocol`, `packages/local-db` |
-| Desktop app | Not built, phase 2 | `Tasks/_plans/PCC-multi-agent-desktop-audit.md` |
+| Live agent output | On the computer only: in the desktop app, or `pnpm --filter @pcc/agent-bridge watch` | `packages/protocol`, `packages/local-db` |
+| Desktop app: conversations, approvals, menu bar, notifications | Built 2026-12-30, macOS only. Not yet run against the production sheet | `apps/desktop` |
 | Remote terminal | Not built, design only | `Tasks/agent-bridge.md` §7 |
 | Render and Vercel tokens typed in Settings | Saved but never read. The code uses environment variables | `lib/env.ts` |
 | Alerts | Not built | |

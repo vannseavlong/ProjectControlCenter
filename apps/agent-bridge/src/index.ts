@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { prepareDeviceTables } from "@pcc/db";
 import { openLocalDb, type LocalDb } from "@pcc/local-db";
+import { PROTOCOL_VERSION } from "@pcc/protocol";
 import { claudeProvider } from "./claude-provider";
 import { config } from "./config";
 import { acquireDeviceLock, devicePlatform, loadDeviceId } from "./device";
@@ -128,16 +129,28 @@ async function main(): Promise<void> {
   try {
     api = await startLocalApi(localApiPath(config.stateDir, deviceId), {
       status: () => ({
+        protocol: PROTOCOL_VERSION,
         device_id: deviceId,
         device_name: config.deviceName,
         max_parallel: config.maxParallel,
         active: running.activeRuns(),
+        queued: db.listRuns({ status: ["queued"], limit: 1_000 }).reverse(),
         approvals: db.pendingApprovals(),
       }),
+      "agents.list": ({ fresh }) => running.agents(fresh),
+      "agents.forget": ({ agent_id }) => running.forget(agent_id),
+      "runs.start": ({ agent_id, instruction }) => running.send(agent_id, instruction),
       "runs.list": (params) => db.listRuns(params),
       "runs.events": ({ run_id, after_seq }) => db.listEvents(run_id, after_seq),
       "runs.stop": ({ run_id }) => running.stop(run_id),
       "approvals.answer": ({ approval_id, decision }) => running.answer(approval_id, decision),
+      shutdown: () => {
+        // After the answer is on its way.
+        setImmediate(() => {
+          if (!shuttingDown) requestShutdown("a client on this computer");
+        });
+        return true;
+      },
     });
   } catch (err) {
     // The portal still works without it.
