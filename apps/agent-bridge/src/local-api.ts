@@ -2,6 +2,7 @@ import { chmodSync, lstatSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import type {
+  Goal,
   RunEventRecord,
   RuntimeHandlers,
   RuntimeMethod,
@@ -17,6 +18,7 @@ const CLOSE_GRACE_MS = 500;
 
 export interface LocalApi {
   publish(record: RunEventRecord): void;
+  publishGoal(goal: Goal): void;
   close(): Promise<void>;
 }
 
@@ -71,6 +73,8 @@ function wholeNumber(fields: Fields, name: string, min: number): number {
   return value;
 }
 
+const taskId = (fields: Fields) => (fields.task_id === undefined ? {} : { task_id: text(fields, "task_id") });
+
 /** Throws when a parameter is missing or wrong. Fields that are not in the protocol are dropped. */
 const readParams: { [M in RuntimeMethod]: (fields: Fields) => RuntimeMethods[M]["params"] } = {
   status: () => ({}),
@@ -81,6 +85,21 @@ const readParams: { [M in RuntimeMethod]: (fields: Fields) => RuntimeMethods[M][
   "worktrees.remove": (fields) => ({ agent_id: text(fields, "agent_id") }),
   "worktrees.commit": (fields) => ({ agent_id: text(fields, "agent_id"), message: text(fields, "message") }),
   "worktrees.merge": (fields) => ({ agent_id: text(fields, "agent_id"), base: text(fields, "base") }),
+  "goals.list": () => ({}),
+  "goals.create": (fields) => ({ manager_id: text(fields, "manager_id"), text: text(fields, "text") }),
+  "goals.start": (fields) => ({ goal_id: text(fields, "goal_id"), plan: text(fields, "plan") }),
+  "goals.drop": (fields) => ({ goal_id: text(fields, "goal_id"), plan: text(fields, "plan") }),
+  "goals.message": (fields) => ({ goal_id: text(fields, "goal_id"), text: text(fields, "text") }),
+  "goals.pause": (fields) => ({ goal_id: text(fields, "goal_id") }),
+  "goals.resume": (fields) => ({ goal_id: text(fields, "goal_id") }),
+  "goals.cancel": (fields) => ({ goal_id: text(fields, "goal_id") }),
+  "goals.update": (fields) => ({ goal_id: text(fields, "goal_id") }),
+  "goals.merge": (fields) => ({ goal_id: text(fields, "goal_id"), base: text(fields, "base") }),
+  "goals.changes": (fields) => ({ goal_id: text(fields, "goal_id"), ...taskId(fields) }),
+  "goals.diff": (fields) => ({ goal_id: text(fields, "goal_id"), ...taskId(fields), path: text(fields, "path") }),
+  "tasks.retry": (fields) => ({ goal_id: text(fields, "goal_id"), task_id: text(fields, "task_id") }),
+  "tasks.accept": (fields) => ({ goal_id: text(fields, "goal_id"), task_id: text(fields, "task_id") }),
+  stop_all: () => ({}),
   "changes.list": (fields) => ({ agent_id: text(fields, "agent_id") }),
   "changes.diff": (fields) => ({ agent_id: text(fields, "agent_id"), path: text(fields, "path") }),
   "files.list": (fields) => ({ agent_id: text(fields, "agent_id"), path: fields.path === "" ? "" : text(fields, "path") }),
@@ -188,13 +207,15 @@ export async function startLocalApi(path: string, handlers: RuntimeHandlers): Pr
   await listen(server, path);
   if (process.platform !== "win32") chmodSync(path, 0o600);
 
+  function push(message: RuntimePush): void {
+    if (subscribers.size === 0) return;
+    const line = `${JSON.stringify(message)}\n`;
+    for (const socket of subscribers) send(socket, line);
+  }
+
   return {
-    publish(record) {
-      if (subscribers.size === 0) return;
-      const push: RuntimePush = { event: record };
-      const line = `${JSON.stringify(push)}\n`;
-      for (const socket of subscribers) send(socket, line);
-    },
+    publish: (record) => push({ event: record }),
+    publishGoal: (goal) => push({ goal }),
     close() {
       closing = true;
       return new Promise((resolve) => {

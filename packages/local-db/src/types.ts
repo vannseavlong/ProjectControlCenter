@@ -1,4 +1,4 @@
-import type { AgentEvent, Approval, Decision, EndedStatus, Run, RunEventRecord, RunStatus, Worktree } from "@pcc/protocol";
+import type { AgentEvent, Approval, Decision, EndedStatus, Goal, Run, RunEventRecord, RunStatus, Worktree } from "@pcc/protocol";
 
 /** How a portal message ended. Kept until the sheet has it. */
 export interface Outcome {
@@ -20,7 +20,8 @@ export interface ProcessRecord {
 export interface LocalDb {
   /** `running` unless told otherwise. */
   createRun(
-    run: Pick<Run, "agent_id" | "agent_name" | "command_id" | "instruction" | "cwd"> & { status?: "queued" | "running" },
+    run: Pick<Run, "agent_id" | "agent_name" | "command_id" | "instruction" | "cwd"> &
+      Partial<Pick<Run, "goal_id" | "task_id">> & { status?: "queued" | "running" },
   ): Run;
   getRun(id: string): Run | null;
   /** The newest run of a portal message. */
@@ -60,6 +61,12 @@ export interface LocalDb {
   getWorktree(agentId: string): Worktree | null;
   createWorktree(worktree: Worktree): void;
   deleteWorktree(agentId: string): void;
+
+  getGoal(id: string): Goal | null;
+  /** Adds it, or replaces the one with this id. */
+  saveGoal(goal: Goal): void;
+  /** Newest first. */
+  listGoals(): Goal[];
 
   /** Replaces an earlier outcome of the same command. */
   saveOutcome(outcome: Outcome): void;

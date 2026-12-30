@@ -1,6 +1,9 @@
 import { join } from "node:path";
 import { config } from "./config";
 
+/** Name under which an agent sees the tools of this program. */
+export const TOOL_SERVER = "pcc";
+
 /** What only the bridge needs. An agent could read or change the whole sheet with these. */
 const SHEET_VARIABLES = [
   "ADMIN_SHEET_ID",
@@ -26,20 +29,23 @@ export function agentEnv(): NodeJS.ProcessEnv {
  * apply to those, but a command that has to leave the sandbox always asks, also when the owner's own settings allow
  * it, and so does every command on a computer where the sandbox can't start.
  */
-export function agentSettings(): string {
+export function agentSettings(options: { cwd: string; readOnly: boolean; protect?: string[]; hasTools: boolean }): string {
+  const { cwd, readOnly, protect, hasTools } = options;
   const files = [...STATE_FILES.map((name) => join(config.stateDir, name)), join(process.cwd(), ".env")];
   const folders = STATE_FOLDERS.map((name) => join(config.stateDir, name));
   const hidden = [...files, ...folders];
   // The sandbox covers commands only, so the Read tool needs its own rule. There, `//` starts an absolute path.
   const deny = [...files, ...folders.map((path) => `${path}/**`)].map((path) => `Read(/${path})`);
-  if (!config.sandbox) return JSON.stringify({ permissions: { deny } });
+  const allow = hasTools ? [`mcp__${TOOL_SERVER}__*`] : [];
+  // Work for a goal is in the sandbox in any case: another agent wrote its instructions.
+  if (!config.sandbox && !readOnly && !protect) return JSON.stringify({ permissions: { allow, deny } });
   return JSON.stringify({
-    permissions: { ask: ["Bash"], deny },
+    permissions: { allow, ask: ["Bash"], deny },
     sandbox: {
       enabled: true,
       autoAllowBashIfSandboxed: true,
-      allowUnsandboxedCommands: true,
-      filesystem: { denyRead: hidden, denyWrite: hidden },
+      allowUnsandboxedCommands: !readOnly,
+      filesystem: { denyRead: hidden, denyWrite: [...hidden, ...(readOnly ? [cwd] : []), ...(protect ?? [])] },
     },
   });
 }

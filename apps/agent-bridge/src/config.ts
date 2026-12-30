@@ -26,6 +26,11 @@ export const config = {
   maxParallel: envInt("AGENT_BRIDGE_MAX_PARALLEL", 3),
   /** Working time for one message. Waiting for the owner's answer does not count. */
   commandTimeoutMs: envInt("AGENT_BRIDGE_COMMAND_TIMEOUT_MS", 10 * 60_000),
+  /** Tasks in one goal. */
+  maxGoalTasks: envInt("AGENT_BRIDGE_MAX_GOAL_TASKS", 12),
+  /** Working time for one task of a goal, and what it may cost at list prices. */
+  taskTimeoutMs: envInt("AGENT_BRIDGE_TASK_TIMEOUT_MS", 30 * 60_000),
+  taskBudgetUsd: envInt("AGENT_BRIDGE_TASK_BUDGET_USD", 10),
   /** How long an agent waits for the owner's answer before its run is ended. */
   approvalWaitMs: envInt("AGENT_BRIDGE_APPROVAL_WAIT_MS", 12 * 60 * 60_000),
   /** Google Sheets cells cap out around 50,000 characters — truncate whatever `claude -p` returns

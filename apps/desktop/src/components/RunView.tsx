@@ -2,7 +2,7 @@ import type { Run, RunEventRecord } from "@pcc/protocol";
 import { Button, revealHidden } from "@pcc/ui";
 import { ChevronRight, Square } from "lucide-react";
 import { memo, useMemo, useState } from "react";
-import { errorText, RUN_LABEL, timeAgo } from "../lib/format";
+import { errorText, RUN_LABEL, timeAgo, toolLabel } from "../lib/format";
 import { CUT, isOver } from "../lib/state";
 import { Markdown } from "./Markdown";
 
@@ -59,6 +59,7 @@ export const RunView = memo(function RunView({ run, events, draft, onStop, onlin
         <p className="mt-1 text-xs text-muted-foreground">
           {timeAgo(run.started_at, now)}
           {run.command_id ? ", sent from the portal" : ""}
+          {run.goal_id ? `, for a goal${run.task_id ? `, task ${run.task_id}` : ""}` : ""}
         </p>
       </div>
       {steps.map((step) =>
@@ -84,14 +85,14 @@ function Tools({ tools, over }: { tools: Tool[]; over: boolean }) {
           {failed > 0 ? `, ${failed} failed` : ""}
         </span>
         <span className="truncate font-mono">
-          {plain(last.tool)} {plain(last.detail)}
+          {plain(toolLabel(last.tool))} {plain(last.detail)}
         </span>
       </summary>
       <ul className="space-y-3 border-t border-border p-3">
         {(open ? tools : []).map(({ id, tool, detail, result }) => (
           <li key={id} className="space-y-1">
             <p className="font-mono text-foreground [overflow-wrap:anywhere]">
-              {plain(tool)} <span className="whitespace-pre-wrap text-muted-foreground">{plain(detail)}</span>
+              {plain(toolLabel(tool))} <span className="whitespace-pre-wrap text-muted-foreground">{plain(detail)}</span>
             </p>
             {result ? (
               <pre className={`max-h-48 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere] ${result.is_error ? "text-destructive" : "text-muted-foreground"}`}>

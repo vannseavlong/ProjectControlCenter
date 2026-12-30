@@ -110,6 +110,31 @@ it("says when a command would leave the sandbox, and which server it wants to re
   expect(replies()[0]).toMatchObject({ updatedInput: { dangerouslyDisableSandbox: true } });
 });
 
+it("offers this program's tools before the prompt arrives, and tells the agent what went wrong", async () => {
+  const add = {
+    name: "add",
+    description: "Adds",
+    schema: { type: "object" },
+    run: async ({ a, b }: Record<string, unknown>) => {
+      if (typeof a !== "number" || typeof b !== "number") throw new Error("Two numbers, please.");
+      return String(a + b);
+    },
+  };
+  const { turn } = start("TOOLS", { tools: [add], readOnly: true, protect: ["/shared/.git"], budgetUsd: 3 });
+  expect(JSON.parse((await turn.done).text)).toEqual({
+    tools: [{ name: "add", description: "Adds", inputSchema: { type: "object" } }],
+    answers: [["3", false], ["Two numbers, please.", true], ["There is no such tool.", true]],
+  });
+  const [args] = launches();
+  const after = (flag: string) => args![args!.indexOf(flag) + 1]!;
+  expect(after("--disallowedTools")).toBe("AskUserQuestion,Edit,Write,NotebookEdit");
+  expect(after("--max-budget-usd")).toBe("3");
+  const { permissions, sandbox } = JSON.parse(after("--settings"));
+  expect(permissions.allow).toEqual(["mcp__pcc__*"]);
+  expect(sandbox.allowUnsandboxedCommands).toBe(false);
+  expect(sandbox.filesystem.denyWrite).toEqual(expect.arrayContaining([dir, "/shared/.git"]));
+});
+
 it("passes on an approval with the unchanged input", async () => {
   const { turn, seen, asked } = start("ASK");
   await asked();

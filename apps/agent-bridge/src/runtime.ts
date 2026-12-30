@@ -2,10 +2,11 @@ import { existsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { agentsTable, dropPendingReads, prefetchTabs, projectsTable } from "@pcc/db";
 import type { LocalDb, Outcome } from "@pcc/local-db";
-import type { AgentEvent, AgentInfo, Approval, Decision, EndedStatus, Run, RunEvent, RunEventRecord, Worktree } from "@pcc/protocol";
+import type { AgentEvent, AgentInfo, Approval, Decision, EndedStatus, Goal, Run, RunEvent, RunEventRecord, Worktree } from "@pcc/protocol";
 import type { Agent, Command, RunSignal } from "@pcc/types";
 import { config } from "./config";
 import { foldersOverlap } from "./folders";
+import { Goals, type Job, type JobEnd } from "./goals";
 import { logger } from "./logger";
 import { Outbox } from "./outbox";
 import type { Activity, Presence } from "./presence";
@@ -35,6 +36,7 @@ export interface RuntimeOptions {
   deviceId: string;
   /** Receives everything that happens, for clients on this computer. */
   publish: (record: RunEventRecord) => void;
+  publishGoal: (goal: Goal) => void;
   /** Called when a run ends or stops counting, so the next message need not wait for the next poll. */
   onFree: () => void;
 }
@@ -52,14 +54,34 @@ export class Runtime {
   /** Folders that Git changes right now, by agent. No agent may start in them. */
   private readonly held = new Map<string, string[]>();
   private readonly jobs = new Set<Promise<unknown>>();
+  readonly goals: Goals;
   private closing = false;
 
   constructor(private readonly options: RuntimeOptions) {
     this.outbox = new Outbox(options.db);
+    const isClosing = () => this.closing;
+    this.goals = new Goals({
+      db: options.db,
+      get closing() {
+        return isClosing();
+      },
+      publishGoal: options.publishGoal,
+      team: () => this.readTeam(),
+      hasRoom: () => this.runningCount() < config.maxParallel,
+      isFree: (agentId) => !this.user(agentId, []) && !this.held.has(agentId),
+      occupy: (key, agentId, work) =>
+        // `false`, because its next turn has the same key.
+        void this.occupy(key, agentId, "", () => work().then(() => false)).then(options.onFree),
+      runJob: (key, job) => this.runJob(key, job),
+      activeRuns: () => this.activeRuns(),
+      stop: (runId) => this.stop(runId),
+      hold: (id, folders, job) => this.hold(id, folders, job),
+      wake: options.onFree,
+    });
   }
 
   get busy(): boolean {
-    return this.work.size > 0 || this.jobs.size > 0;
+    return this.work.size > 0 || this.jobs.size > 0 || this.goals.busy;
   }
 
   activeRuns(): Run[] {
@@ -70,6 +92,7 @@ export class Runtime {
   async poll(): Promise<void> {
     const { deviceId } = this.options;
     await this.startQueued(); // First: whoever sent these is looking at the screen.
+    if (!this.closing) await this.goals.tick();
     let unsaved: unknown;
     await this.outbox.flush().catch((err: unknown) => (unsaved = err));
     // Also when a result can't be saved: the owner must be able to stop an agent.
@@ -196,6 +219,14 @@ export class Runtime {
     });
   }
 
+  /** Everything on this computer, at once. Goals go on only when the owner says so. */
+  stopAll(): true {
+    this.goals.pauseAll("You stopped everything.");
+    for (const run of this.options.db.listRuns({ status: ["queued"], limit: 1_000 })) this.takeBack(run.id);
+    for (const { run } of this.active.values()) this.stop(run.id);
+    return true;
+  }
+
   /** Takes nothing new. Runs that work may finish, runs that wait for the owner are ended. */
   close(): void {
     this.closing = true;
@@ -211,7 +242,7 @@ export class Runtime {
 
   /** Resolves once every run has ended and was recorded, and Git has finished. */
   async idle(): Promise<void> {
-    while (this.busy) await Promise.allSettled([...this.work, ...this.jobs]);
+    while (this.busy) await Promise.allSettled([...this.work, ...this.jobs, this.goals.idle()]);
   }
 
   /** Writes what the sheet does not have yet. */
@@ -304,7 +335,7 @@ export class Runtime {
   }
 
   private start(command: Command, agent: Agent): void {
-    this.occupy(command._id, agent, () =>
+    void this.occupy(command._id, agent._id, this.folderOf(agent), () =>
       this.execute(command, agent).catch((err: unknown) => {
         logger.error("command could not be run", { command_id: command._id, error: message(err) });
         this.save({ command_id: command._id, status: "failed", result: `Could not run this: ${message(err)}` });
@@ -315,8 +346,8 @@ export class Runtime {
   }
 
   /** Holds the agent and its folder until `job` is over. `job` returns false when nothing ran. */
-  private occupy(id: string, agent: Agent, job: () => Promise<boolean>): void {
-    this.taken.set(id, { agentId: agent._id, folder: this.folderOf(agent) });
+  private occupy(id: string, agentId: string, folder: string, job: () => Promise<boolean>): Promise<void> {
+    this.taken.set(id, { agentId, folder });
     const work = job().then((ran) => {
       // Remembered after it ran, so a slow, outdated read can't make it look pending or interrupted.
       if (ran) this.taken.set(id, null);
@@ -325,17 +356,17 @@ export class Runtime {
       if (ran) this.options.onFree();
     });
     this.work.add(work);
+    return work;
   }
 
   /** Starts messages sent from this computer, oldest first, as far as places, agents and folders are free. */
   private async startQueued(): Promise<void> {
-    const { db, deviceId } = this.options;
+    const { db } = this.options;
     if (this.closing || this.runningCount() >= config.maxParallel) return;
     const queued = db.listRuns({ status: ["queued"], limit: 1_000 }).reverse();
     if (queued.length === 0) return;
 
-    dropPendingReads("agents"); // A pause or withdrawn access counts right away.
-    const agents = await sheetCall(["agents"], () => agentsTable().findMany({ where: { device_id: deviceId } }));
+    const agents = await this.readTeam();
     for (const { id, agent_id } of queued) {
       if (this.closing || this.runningCount() >= config.maxParallel) return;
       if (db.getRun(id)?.status !== "queued") continue; // Taken back during the read.
@@ -347,7 +378,7 @@ export class Runtime {
   }
 
   private startOne(runId: string, agent: Agent): void {
-    this.occupy(runId, agent, async () => {
+    void this.occupy(runId, agent._id, this.folderOf(agent), async () => {
       try {
         const run = this.options.db.startRun(runId, this.folderOf(agent));
         this.publish(runId, { type: "run_changed", run });
@@ -358,6 +389,33 @@ export class Runtime {
       }
       return true;
     });
+  }
+
+  /** One turn for a goal. It has a conversation of its own, and never full access: another agent wrote its instructions. */
+  private async runJob(key: string, job: Job): Promise<JobEnd> {
+    const { agent, cwd, instruction, goalId, taskId } = job;
+    this.taken.set(key, { agentId: agent._id, folder: cwd });
+    try {
+      const run = this.options.db.createRun({
+        agent_id: agent._id,
+        agent_name: agent.agent_name,
+        command_id: null,
+        goal_id: goalId,
+        task_id: taskId,
+        instruction,
+        cwd,
+      });
+      this.publish(run.id, { type: "run_changed", run });
+      return await this.runTurn(run, agent, job);
+    } catch (err) {
+      logger.error("run failed", { goal_id: goalId, task_id: taskId, error: message(err) });
+      return { status: "failed", text: message(err), limited: false };
+    }
+  }
+
+  private async readTeam(): Promise<Agent[]> {
+    dropPendingReads("agents"); // A pause or withdrawn access counts right away.
+    return sheetCall(["agents"], () => agentsTable().findMany({ where: { device_id: this.options.deviceId } }));
   }
 
   private takeBack(runId: string): boolean {
@@ -418,9 +476,10 @@ export class Runtime {
   }
 
   /** Runs the agent and records how it ended. */
-  private async runTurn(run: Run, agent: Agent): Promise<void> {
+  private async runTurn(run: Run, agent: Agent, job?: Job): Promise<JobEnd> {
     const { db, provider } = this.options;
-    const fullAccess = agent.full_access === true;
+    const fullAccess = !job && agent.full_access === true;
+    let limited = false;
     const ids = { agent_id: agent._id, command_id: run.command_id, run_id: run.id };
     logger.info("run started", { ...ids, full_access: fullAccess });
 
@@ -429,17 +488,22 @@ export class Runtime {
     try {
       const turn = provider.startTurn({
         cwd: run.cwd,
-        prompt: buildPrompt(agent, run.instruction),
+        prompt: job?.prompt ?? buildPrompt(agent, run.instruction),
         // Empty means the owner asked for a new conversation, also instead of the one from the sheet.
-        resumeSessionId: (db.getSession(agent._id) ?? agent.claude_session_id) || undefined,
+        resumeSessionId: (job ? job.sessionId : (db.getSession(agent._id) ?? agent.claude_session_id)) || undefined,
         fullAccess,
-        timeoutMs: config.commandTimeoutMs,
+        timeoutMs: job ? config.taskTimeoutMs : config.commandTimeoutMs,
+        ...(job && { readOnly: job.readOnly, protect: job.protect, tools: job.tools, budgetUsd: config.taskBudgetUsd }),
         onSession: (sessionId) => {
-          db.saveSession(agent._id, sessionId);
+          if (job) job.onSession(sessionId);
+          else db.saveSession(agent._id, sessionId);
           this.changed(run.id, db.setRunSession(run.id, sessionId));
         },
         onProcess: (pid) => rememberProcess(db, run.id, pid),
-        onEvent: (event) => this.publish(run.id, event, db.addEvent(run.id, event)),
+        onEvent: (event) => {
+          if (event.type === "limit") limited = event.blocked;
+          this.publish(run.id, event, db.addEvent(run.id, event));
+        },
         onApproval: (request) => this.ask(run.id, request),
         onApprovalCancelled: (requestId) => this.withdraw(run.id, requestId),
       });
@@ -453,7 +517,7 @@ export class Runtime {
 
     clearTimeout(active?.waitTimer);
     this.active.delete(run.id);
-    const { status, text } = describeEnd(result, active?.stopReason ?? null);
+    const { status, text } = describeEnd(result, active?.stopReason ?? null, job ? config.taskTimeoutMs : config.commandTimeoutMs);
     const outcome: Outcome | undefined = run.command_id
       ? { command_id: run.command_id, status: status === "done" ? "done" : "failed", result: forSheet(text, result.denied) }
       : undefined;
@@ -471,6 +535,7 @@ export class Runtime {
       session_cost_usd: result.costUsd,
     });
     if (outcome) await this.tryFlush();
+    return { status, text, limited };
   }
 
   /** Why this agent can't be started, or null. */
@@ -620,6 +685,7 @@ const CONTINUE = 'The conversation is kept: send "continue" to go on.';
 function describeEnd(
   result: TurnResult,
   reason: StopReason | null,
+  timeoutMs: number,
 ): { status: EndedStatus; text: string } {
   switch (result.outcome) {
     case "done":
@@ -627,7 +693,7 @@ function describeEnd(
     case "failed":
       return { status: "failed", text: result.text };
     case "timeout": {
-      const minutes = Math.round(config.commandTimeoutMs / 60_000);
+      const minutes = Math.round(timeoutMs / 60_000);
       return { status: "failed", text: `Stopped after the ${minutes}-minute limit, so this may be partly done. ${CONTINUE}` };
     }
     case "stopped":

@@ -75,6 +75,16 @@ const MIGRATIONS = [
     created_at TEXT NOT NULL
   ) STRICT;
   `,
+  // A goal is read and written as a whole, by one process, so its tasks and log are part of its JSON.
+  `
+  ALTER TABLE runs ADD COLUMN goal_id TEXT;
+  ALTER TABLE runs ADD COLUMN task_id TEXT;
+  CREATE TABLE goals (
+    n INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    goal TEXT NOT NULL
+  ) STRICT;
+  `,
 ];
 
 export const LATEST = MIGRATIONS.length;

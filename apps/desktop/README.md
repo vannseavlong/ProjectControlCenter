@@ -29,6 +29,26 @@ others needs an Apple Developer account. The app contains Node and the bridge, s
 3. Press **Start the runtime**. It goes on after the app quits, until "Stop runtime" or a restart of the computer.
    Its log is `~/.pcc/logs/bridge.log`.
 
+## Goals
+
+**New goal** hands a larger piece of work to one agent as its manager.
+
+1. The manager reads the project in a copy it can't change, and proposes tasks. Nothing starts before you press **Start**.
+   To change the plan, write to the manager below it. Tasks it proposes later need your yes too, or you leave them out.
+2. Agents with the same project on this computer do the tasks, each in its own copy. Tasks that don't wait for each
+   other run at the same time. A task that waits for another starts once the manager accepted that one.
+3. The manager reviews each task. It accepts it, or sends it back at most twice. Then you decide,
+   with that task's own changes in view.
+4. Accepted work comes together on the goal's own branch, `goal/…`. **Merge** puts it into your branch, once, at the end.
+   Nothing is pushed.
+
+In a goal, agents always work in the sandbox, also those with full access. A new copy has no ignored files such as
+`node_modules` or `.env`, so expect a question when a task has to install something. The manager can't start more managers.
+
+**Pause** lets running work finish and starts nothing new. **Stop all** in the top bar stops every agent and pauses every
+goal. After that, or at your usage limit, **Go on** lets the stopped tasks run again. **Cancel goal** removes the copies, and work that was not merged stays on its branches. After a restart nothing
+runs again by itself: the goal is paused and says what was interrupted.
+
 ## Several agents in one project
 
 Two agents never work in the same folder at once. To let them, open an agent, choose **Changes** and **Give it its own
@@ -52,7 +72,7 @@ copy**: a Git worktree in `~/.pcc/worktrees`, on a branch such as `agent/ada`.
 
 Quit it, replace it in Applications and open it. A runtime started by the older version still runs: the app offers to
 stop it, then start the new one. The new version changes the local database, and older versions refuse to open it
-afterwards. A copy from before is `~/.pcc/backups/before-version-2.db`.
+afterwards. A copy from before is `~/.pcc/backups/before-version-3.db`.
 
 ## Good to know
 

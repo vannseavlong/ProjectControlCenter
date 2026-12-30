@@ -1,12 +1,14 @@
-import type { AgentInfo, Approval, Run, RunEvent, RunEventRecord, RuntimeStatus } from "@pcc/protocol";
+import type { AgentInfo, Approval, Goal, Run, RunEvent, RunEventRecord, RuntimeStatus, Task } from "@pcc/protocol";
 import { describe, expect, it } from "vitest";
-import { agentState, byProject, CUT, knownAgents, initialState, openApprovals, reduce, runsOf, type State } from "./state";
+import { agentState, byProject, currentRun, CUT, goalIsOpen, goalNeedsOwner, knownAgents, initialState, openApprovals, reduce, runsOf, taskColumns, type State } from "./state";
 
 const run = (id: string, status: Run["status"], fields: Partial<Run> = {}): Run => ({
   id,
   agent_id: "a1",
   agent_name: "Ada",
   command_id: null,
+  goal_id: null,
+  task_id: null,
   instruction: "Fix it",
   cwd: "/tmp",
   session_id: null,
@@ -145,4 +147,36 @@ describe("agentState", () => {
 it("groups agents by project, unknown projects last", () => {
   const groups = byProject([agent({ project_name: null }), agent({ project_name: "Web" }), agent({ project_name: "App" }), agent({ project_name: "Web" })]);
   expect(groups.map(({ project, agents }) => [project, agents.length])).toEqual([["App", 1], ["Web", 2], [null, 1]]);
+});
+
+describe("goals", () => {
+  const goal = (id: string, status: Goal["status"]) => ({ id, status, tasks: [] }) as unknown as Goal;
+  const task = (id: string, ...depends_on: string[]) => ({ id, depends_on }) as Task;
+
+  it("replaces a known goal in place and puts a new one first", () => {
+    let state = reduce(initialState, { type: "goals", goals: [goal("g2", "running"), goal("g1", "running")] });
+    state = reduce(state, { type: "goal", goal: goal("g1", "review") });
+    state = reduce(state, { type: "goal", goal: goal("g3", "planning") });
+    expect(state.goals.map(({ id, status }) => `${id} ${status}`)).toEqual(["g3 planning", "g2 running", "g1 review"]);
+  });
+
+  it("knows what is open and what waits for the owner", () => {
+    expect((["planning", "proposed", "running", "paused", "review", "done", "cancelled"] as const).map((status) => [goalIsOpen(goal("g", status)), goalNeedsOwner(goal("g", status))])).toEqual([
+      [true, false], [true, true], [true, false], [true, true], [true, true], [false, false], [false, false],
+    ]);
+  });
+
+  it("puts each task in the column after everything it waits for", () => {
+    const columns = taskColumns([task("T1"), task("T2"), task("T3", "T1", "T2"), task("T4", "T1"), task("T5", "T3", "T1")]);
+    expect(columns.map((column) => column.map(({ id }) => id))).toEqual([["T1", "T2"], ["T3", "T4"], ["T5"]]);
+    expect(taskColumns([])).toEqual([]);
+  });
+
+  it("finds the run of a task, and the manager's own", () => {
+    const runs = [run("r1", "done", { goal_id: "g", task_id: "T1" }), run("r2", "waiting", { goal_id: "g", task_id: "T1" }), run("r3", "running", { goal_id: "g" })];
+    const state: State = { ...initialState, runs: Object.fromEntries(runs.map((item) => [item.id, item])) };
+    expect(currentRun(state, "g", "T1")?.id).toBe("r2");
+    expect(currentRun(state, "g", null)?.id).toBe("r3");
+    expect(currentRun(state, "g", "T2")).toBeUndefined();
+  });
 });

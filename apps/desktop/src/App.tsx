@@ -5,11 +5,13 @@ import { useEffect, useState } from "react";
 import { AgentCard } from "./components/AgentCard";
 import { AgentPane, type AgentView } from "./components/AgentPane";
 import { Approvals } from "./components/Approvals";
+import { GoalPane } from "./components/GoalPane";
+import { NewGoal } from "./components/NewGoal";
 import { PortalLink } from "./components/PortalLink";
 import { Sidebar } from "./components/Sidebar";
 import { StartRuntime } from "./components/StartRuntime";
-import { describeLimit, STATE_TONE, timeAgo } from "./lib/format";
-import { agentState, knownAgents, openApprovals, type Limit } from "./lib/state";
+import { describeLimit, errorText, STATE_TONE, timeAgo } from "./lib/format";
+import { agentState, goalNeedsOwner, isOver, knownAgents, openApprovals, type Limit } from "./lib/state";
 import { useRuntime, type Runtime } from "./lib/useRuntime";
 
 function useNow(): number {
@@ -28,7 +30,9 @@ export function App() {
   /** Agents opened as tabs, and the one in front. Null: the command center. */
   const [tabs, setTabs] = useState<string[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
-  /** Unsent messages by agent. */
+  /** The goal on screen, or "new" for the form. */
+  const [goalId, setGoalId] = useState<string | null>(null);
+  /** Unsent messages by agent, goal, or "new". */
   const [texts, setTexts] = useState<Record<string, string>>({});
 
   /** The tab in front, by agent. */
@@ -36,10 +40,16 @@ export function App() {
 
   const online = state.connection === "open";
   const agents = knownAgents(state);
+  const goal = state.goals.find(({ id }) => id === goalId);
   const current = agents.find(({ id }) => id === selected);
   const setText = (agentId: string) => (text: string) => setTexts((all) => ({ ...all, [agentId]: text }));
 
+  function openGoal(id: string) {
+    setSelected(null);
+    setGoalId(id);
+  }
   function open(agentId: string | null) {
+    setGoalId(null);
     setSelected(agentId);
     if (agentId) setTabs((ids) => (ids.includes(agentId) ? ids : [...ids, agentId]));
   }
@@ -61,11 +71,15 @@ export function App() {
     <div className="starfield-backdrop grid h-full grid-cols-[15rem_minmax(0,1fr)_21rem] grid-rows-[auto_minmax(0,1fr)_auto]">
       <TopBar runtime={runtime} />
       <aside className="row-span-2 flex min-h-0 flex-col border-r border-border bg-sidebar/80">
-        <Sidebar agents={agents} state={state} selected={current?.id ?? null} onSelect={open} />
+        <Sidebar agents={agents} state={state} selected={current?.id ?? null} onSelect={open} goal={goalId} onGoal={openGoal} />
       </aside>
       <main className="min-h-0 overflow-hidden">
         {!online ? (
           <StartRuntime />
+        ) : goalId === "new" ? (
+          <NewGoal agents={agents} text={texts.new ?? ""} onText={setText("new")} call={runtime.call} onCreated={openGoal} />
+        ) : goal ? (
+          <GoalPane key={goal.id} goal={goal} runtime={runtime} text={texts[goal.id] ?? ""} onText={setText(goal.id)} onAgent={open} now={now} />
         ) : current ? (
           <AgentPane
             key={current.id}
@@ -120,6 +134,8 @@ export function App() {
           agentName={({ run_id, agent_id }) => state.runs[run_id]?.agent_name ?? agents.find(({ id }) => id === agent_id)?.name ?? "Unknown agent"}
           onAnswer={runtime.answer}
           onOpen={open}
+          goals={state.goals.filter(goalNeedsOwner)}
+          onGoal={openGoal}
           online={online}
           now={now}
         />
@@ -130,7 +146,7 @@ export function App() {
           const agent = agents.find((candidate) => candidate.id === id);
           return agent ? (
             <span key={id} className={cn("flex shrink-0 items-center rounded-md", id === selected && "bg-sidebar-accent")}>
-              <button type="button" className="flex items-center gap-2 py-1 pl-2.5 text-xs" onClick={() => setSelected(id)}>
+              <button type="button" className="flex items-center gap-2 py-1 pl-2.5 text-xs" onClick={() => open(id)}>
                 <StatusDot tone={STATE_TONE[agentState(state, agent)]} />
                 {agent.name}
               </button>
@@ -145,10 +161,11 @@ export function App() {
   );
 }
 
-function TopBar({ runtime: { state, refreshAgents, shutdown } }: { runtime: Runtime }) {
+function TopBar({ runtime: { state, refreshAgents, shutdown, call } }: { runtime: Runtime }) {
   const online = state.connection === "open";
   const [confirming, setConfirming] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [stopError, setStopError] = useState<string | null>(null);
   const runs = Object.values(state.runs);
   const count = (status: string) => runs.filter((run) => run.status === status).length;
 
@@ -161,7 +178,19 @@ function TopBar({ runtime: { state, refreshAgents, shutdown } }: { runtime: Runt
           {count("running")} of {state.status?.max_parallel} working, {count("waiting")} waiting for you, {count("queued")} queued
         </span>
       ) : null}
+      {stopError ? <span role="alert" className="truncate text-xs text-destructive">{stopError}</span> : null}
       <span className="ml-auto flex items-center gap-1">
+        <Button
+          variant="ghost"
+          className="h-8 text-xs text-destructive"
+          disabled={!online || (!runs.some((run) => !isOver(run)) && !state.goals.some(({ status }) => status === "planning" || status === "running"))}
+          onClick={() => {
+            setStopError(null);
+            call("stop_all", {}).catch((err: unknown) => setStopError(`Not stopped. ${errorText(err)}`));
+          }}
+        >
+          Stop all
+        </Button>
         <Button
           variant="ghost"
           className="h-8 px-2"

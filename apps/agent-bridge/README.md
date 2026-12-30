@@ -84,6 +84,9 @@ don't share env across sibling packages — see the root `CLAUDE.md`'s Data laye
 | `AGENT_BRIDGE_POLL_INTERVAL_MS` | no | Default `10000` (10s) |
 | `AGENT_BRIDGE_MAX_PARALLEL` | no | Default `3` agents at once |
 | `AGENT_BRIDGE_COMMAND_TIMEOUT_MS` | no | Default `600000` (10 min) — see "Known limitations" |
+| `AGENT_BRIDGE_MAX_GOAL_TASKS` | no | Default `12` tasks in one goal |
+| `AGENT_BRIDGE_TASK_TIMEOUT_MS` | no | Default `1800000` (30 min) for one run of a goal's task |
+| `AGENT_BRIDGE_TASK_BUDGET_USD` | no | Default `10` for one run in a goal, counted by Claude at list prices |
 | `AGENT_BRIDGE_APPROVAL_WAIT_MS` | no | Default `43200000` (12 h) |
 | `AGENT_BRIDGE_MAX_RESULT_LENGTH` | no | Default `40000` — see "Known limitations" |
 | `AGENT_BRIDGE_DEVICE_NAME` | no | Name shown in the portal. Default: the computer's host name |

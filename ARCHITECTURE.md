@@ -201,6 +201,7 @@ backend does not call it either.
 | Live agent output | On the computer only: in the desktop app, or `pnpm --filter @pcc/agent-bridge watch` | `packages/protocol`, `packages/local-db` |
 | Desktop app: conversations, approvals, menu bar, notifications | Built 2026-12-30, macOS only. Used with the production sheet | `apps/desktop` |
 | Own copy of a project per agent: changes, commit, merge | Built 2026-12-30, desktop app only | `apps/agent-bridge/src/worktrees.ts`, `changes.ts` |
+| Goals: a manager agent plans, others work in parallel, the owner merges | Built 2026-12-30, desktop app only | `apps/agent-bridge/src/goals.ts`, `goal-prompts.ts` |
 | File viewer and terminal in the desktop app | Built 2026-12-30 | `apps/agent-bridge/src/files.ts`, `apps/desktop/src-tauri/src/terminal.rs` |
 | Sandbox for agents' commands | Built 2026-12-30, not for full access | `apps/agent-bridge/src/sandbox.ts` |
 | Remote terminal | Not built, design only | `Tasks/agent-bridge.md` §7 |

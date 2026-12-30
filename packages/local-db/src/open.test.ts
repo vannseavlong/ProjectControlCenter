@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Goal } from "@pcc/protocol";
 import { openLocalDb, type LocalDb } from "./index";
 
 let folder: string;
@@ -75,12 +76,13 @@ describe("file", () => {
     const old = join(folder, "old.db");
     openLocalDb(old).close();
     const raw = new Database(old);
-    raw.exec("DROP TABLE worktrees; CREATE TABLE note (x); INSERT INTO note VALUES (7)");
-    raw.pragma("user_version = 1");
+    raw.exec(`DROP TABLE goals; ALTER TABLE runs DROP COLUMN goal_id; ALTER TABLE runs DROP COLUMN task_id;
+      CREATE TABLE note (x); INSERT INTO note VALUES (7)`);
+    raw.pragma("user_version = 2");
     raw.close();
     openLocalDb(old).close();
-    const copy = new Database(join(folder, "backups", "before-version-2.db"), { readonly: true });
-    expect(copy.pragma("user_version", { simple: true })).toBe(1);
+    const copy = new Database(join(folder, "backups", "before-version-3.db"), { readonly: true });
+    expect(copy.pragma("user_version", { simple: true })).toBe(2);
     expect(copy.prepare("SELECT x FROM note").get()).toEqual({ x: 7 });
     copy.close();
   });
@@ -237,6 +239,19 @@ it("replaces sessions, outcomes and processes, and deletes them", () => {
   expect(db.listProcesses()).toEqual([{ run_id: run.id, pid: 2, started: "y" }]);
   db.deleteProcess(run.id);
   expect(db.listProcesses()).toEqual([]);
+});
+
+it("keeps goals, newest first, and says which runs belong to one", () => {
+  const goal = (id: string, text: string) => ({ id, text, tasks: [{ id: "T1" }] }) as unknown as Goal;
+  db.saveGoal(goal("g1", "old"));
+  db.saveGoal(goal("g2", "x"));
+  db.saveGoal(goal("g1", "new"));
+  expect(db.listGoals().map(({ id, text }) => [id, text])).toEqual([["g2", "x"], ["g1", "new"]]);
+  expect(db.getGoal("g1")).toEqual(goal("g1", "new"));
+  expect(db.getGoal("none")).toBeNull();
+  expect(newRun()).toMatchObject({ goal_id: null, task_id: null });
+  const run = db.createRun({ agent_id: "a", agent_name: "A", command_id: null, goal_id: "g1", task_id: "T1", instruction: "x", cwd: "/" });
+  expect(db.getRun(run.id)).toEqual(run);
 });
 
 describe("backup", () => {

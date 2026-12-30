@@ -263,6 +263,7 @@ function main(): void {
   });
   readLines(socket, Infinity, (line) => {
     const message = JSON.parse(line) as RuntimePush | RuntimeResponse;
+    if ("goal" in message) return; // Goals are for the desktop app.
     if ("event" in message) {
       print(view.event(message.event));
       return;

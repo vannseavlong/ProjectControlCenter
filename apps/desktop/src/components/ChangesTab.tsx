@@ -1,22 +1,11 @@
-import type { AgentInfo, ChangedFile, Changes, TextView } from "@pcc/protocol";
-import { Button, cn, Input, revealHidden } from "@pcc/ui";
-import { useCallback, useEffect, useState } from "react";
+import type { AgentInfo, Changes } from "@pcc/protocol";
+import { Button, cn, Input } from "@pcc/ui";
+import { useCallback, useState } from "react";
 import { errorText } from "../lib/format";
 import { closeTerminal } from "../lib/terminals";
 import type { Runtime } from "../lib/useRuntime";
-import { CodeText } from "./CodeText";
-
-const REFRESH_MS = 5_000;
-const plain = (text: string) => revealHidden(text).map((part) => part.text).join("");
-
-const KIND: Record<ChangedFile["kind"], { letter: string; label: string; className: string }> = {
-  added: { letter: "A", label: "Added", className: "text-status-up" },
-  untracked: { letter: "N", label: "New, not committed", className: "text-status-up" },
-  changed: { letter: "M", label: "Changed", className: "text-status-sleeping" },
-  renamed: { letter: "R", label: "Renamed", className: "text-primary" },
-  conflict: { letter: "!", label: "Conflict, not solved", className: "text-status-down" },
-  deleted: { letter: "D", label: "Deleted", className: "text-status-down" },
-};
+import { ChangesView } from "./ChangesView";
+import { Confirm } from "./Confirm";
 
 interface ChangesTabProps {
   agent: AgentInfo;
@@ -28,93 +17,14 @@ interface ChangesTabProps {
 export function ChangesTab({ agent, runtime, busy }: ChangesTabProps) {
   const { call, state } = runtime;
   const online = state.connection === "open";
-  const [changes, setChanges] = useState<Changes | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [diff, setDiff] = useState<{ path: string; view: TextView } | null>(null);
-
-  const load = useCallback(async () => {
-    try {
-      const found = await call("changes.list", { agent_id: agent.id });
-      setChanges(found);
-      if (selected && !found.files.some(({ path }) => path === selected)) setSelected(null);
-      else if (selected) setDiff({ path: selected, view: await call("changes.diff", { agent_id: agent.id, path: selected }) });
-      setError(null);
-    } catch (err) {
-      setError(errorText(err));
-    }
-  }, [call, agent.id, selected]);
-
-  useEffect(() => {
-    if (!online) return;
-    // The next look starts when the last one is over: Git can be slow in a large project.
-    let timer: ReturnType<typeof setTimeout>;
-    let current = true;
-    const look = async () => {
-      if (document.visibilityState === "visible") await load();
-      if (current) timer = setTimeout(() => void look(), REFRESH_MS);
-    };
-    void look();
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-  }, [online, load, agent.worktree?.path]);
-
+  const list = useCallback(() => call("changes.list", { agent_id: agent.id }), [call, agent.id]);
+  const diff = useCallback((path: string) => call("changes.diff", { agent_id: agent.id, path }), [call, agent.id]);
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <OwnCopy agent={agent} changes={changes} runtime={runtime} enabled={online && !busy} busy={busy} onDone={load} />
-      {error ? (
-        <p role="alert" className="whitespace-pre-wrap break-words border-b border-border px-5 py-2 text-sm text-destructive">
-          {error}
-        </p>
-      ) : null}
-      {changes && changes.files.length === 0 ? (
-        <p className="p-5 text-sm text-muted-foreground">
-          {agent.worktree ? `Nothing differs from ${changes.base}.` : "Nothing has changed since the last commit."}
-        </p>
-      ) : null}
-      {changes && changes.files.length > 0 ? (
-        <div className="grid min-h-0 flex-1 grid-cols-[17rem_minmax(0,1fr)]">
-          <ul aria-label="Changed files" className="overflow-y-auto border-r border-border py-2">
-            {changes.files.map((file) => (
-              <li key={file.path}>
-                <button
-                  type="button"
-                  title={plain(file.old_path ? `${file.old_path} → ${file.path}` : file.path)}
-                  aria-pressed={selected === file.path}
-                  className={cn("flex w-full items-center gap-2 px-3 py-1 text-left text-xs hover:bg-accent", selected === file.path && "bg-accent")}
-                  onClick={() => setSelected(file.path)}
-                >
-                  <span className={cn("w-3 shrink-0 font-mono", KIND[file.kind].className)} title={KIND[file.kind].label}>
-                    <span aria-hidden>{KIND[file.kind].letter}</span>
-                    <span className="sr-only">{KIND[file.kind].label}</span>
-                  </span>
-                  <span dir="rtl" className="min-w-0 flex-1 truncate text-left font-mono">
-                    <bdi dir="ltr">{plain(file.path)}</bdi>
-                  </span>
-                  {file.added === null ? null : (
-                    <span className="shrink-0 tabular-nums">
-                      <span className="text-status-up">+{file.added}</span> <span className="text-status-down">-{file.removed}</span>
-                    </span>
-                  )}
-                </button>
-              </li>
-            ))}
-            {changes.total > changes.files.length ? (
-              <li className="px-3 py-2 text-xs text-muted-foreground">and {changes.total - changes.files.length} more</li>
-            ) : null}
-          </ul>
-          <div className="overflow-auto">
-            {diff && diff.path === selected ? (
-              <CodeText view={diff.view} isDiff />
-            ) : (
-              <p className="p-4 text-sm text-muted-foreground">{selected ? "Reading…" : "Choose a file to see what changed."}</p>
-            )}
-          </div>
-        </div>
-      ) : null}
-    </div>
+    <ChangesView list={list} diff={diff} online={online}>
+      {(changes, reload) => (
+        <OwnCopy agent={agent} changes={changes} runtime={runtime} enabled={online && !busy} busy={busy} onDone={reload} />
+      )}
+    </ChangesView>
   );
 }
 
@@ -248,20 +158,6 @@ function OwnCopy({ agent, changes, runtime, enabled, busy, onDone }: OwnCopyProp
           {note.text}
         </p>
       ) : null}
-    </div>
-  );
-}
-
-function Confirm({ text, action, onYes, onNo }: { text: string; action: string; onYes: () => void; onNo: () => void }) {
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <p className="min-w-0 flex-1 break-words text-xs">{text}</p>
-      <Button className="h-8 text-xs" onClick={onYes}>
-        {action}
-      </Button>
-      <Button variant="ghost" className="h-8 text-xs" onClick={onNo}>
-        Cancel
-      </Button>
     </div>
   );
 }

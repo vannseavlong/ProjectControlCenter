@@ -52,6 +52,13 @@ if (after("--resume") === "gone") {
   process.exit(1);
 }
 
+/** One message to a server in the program that started this one. */
+function callServer(server_name, message) {
+  const request_id = `mcp-${message.id}`;
+  print({ type: "control_request", request_id, request: { subtype: "mcp_message", server_name, message: { jsonrpc: "2.0", ...message } } });
+  return new Promise((resolve) => waiting.set(request_id, (response) => resolve(response.mcp_response.result)));
+}
+
 /** Asks and waits for the answer. */
 function ask(id, tool_name, input) {
   const tool_use_id = `tool-${id}`;
@@ -114,6 +121,12 @@ async function runTurn() {
     if (prompt.includes("WITHDRAW")) print({ type: "control_cancel_request", request_id: "r1" });
     else return result({ result: (await Promise.all(answers)).join(" ") });
   }
+  if (prompt.includes("TOOLS")) {
+    const call = (id, name, args) => callServer("pcc", { method: "tools/call", id, params: { name, arguments: args } });
+    const { tools } = await callServer("pcc", { method: "tools/list", id: 1 });
+    const answers = [await call(2, "add", { a: 1, b: 2 }), await call(3, "add", {}), await call(4, "nothing", {})];
+    return result({ result: JSON.stringify({ tools, answers: answers.map(({ content, isError }) => [content[0].text, isError]) }) });
+  }
   if (prompt.includes("HANG")) return;
   if (prompt.includes("CRASH")) {
     writeSync(1, "Segmentation something\n");
@@ -174,6 +187,9 @@ if (process.env.FAKE_CLAUDE_CLOSED_STDIN) {
     if (message.type === "user") {
       prompt = message.message.content;
       void runTurn();
+    } else if (message.request?.subtype === "initialize") {
+      const answer = () => print({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: {} } });
+      void callServer(message.request.sdkMcpServers[0], { method: "initialize", id: 0, params: { protocolVersion: "x" } }).then(answer);
     } else if (message.type === "control_request") {
       interrupt(message.request_id);
     } else if (message.response.subtype === "error") {

@@ -125,6 +125,7 @@ async function main(): Promise<void> {
     deviceId,
     provider: claudeProvider,
     publish: (record) => api?.publish(record),
+    publishGoal: (goal) => api?.publishGoal(goal),
     onFree: interrupt,
   });
   const running = runtime;
@@ -150,6 +151,21 @@ async function main(): Promise<void> {
       "worktrees.remove": ({ agent_id }) => running.removeWorktree(agent_id),
       "worktrees.commit": ({ agent_id, message }) => running.commitWorktree(agent_id, message),
       "worktrees.merge": ({ agent_id, base }) => running.mergeWorktree(agent_id, base),
+      "goals.list": () => running.goals.list(),
+      "goals.create": ({ manager_id, text }) => running.goals.create(manager_id, text),
+      "goals.start": ({ goal_id, plan }) => running.goals.start(goal_id, plan),
+      "goals.drop": ({ goal_id, plan }) => running.goals.drop(goal_id, plan),
+      "goals.message": ({ goal_id, text }) => running.goals.message(goal_id, text),
+      "goals.pause": ({ goal_id }) => running.goals.pause(goal_id),
+      "goals.resume": ({ goal_id }) => running.goals.resume(goal_id),
+      "goals.cancel": ({ goal_id }) => running.goals.cancel(goal_id),
+      "goals.update": ({ goal_id }) => running.goals.update(goal_id),
+      "goals.merge": ({ goal_id, base }) => running.goals.merge(goal_id, base),
+      "goals.changes": ({ goal_id, task_id }) => running.goals.changes(goal_id, task_id),
+      "goals.diff": ({ goal_id, task_id, path }) => running.goals.diff(goal_id, task_id, path),
+      "tasks.retry": ({ goal_id, task_id }) => running.goals.retry(goal_id, task_id),
+      "tasks.accept": ({ goal_id, task_id }) => running.goals.accept(goal_id, task_id),
+      stop_all: () => running.stopAll(),
       "changes.list": async ({ agent_id }) => {
         const { cwd, worktree } = await running.workspace(agent_id);
         return listChanges(cwd, worktree);

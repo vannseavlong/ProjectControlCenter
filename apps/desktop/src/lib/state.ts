@@ -1,4 +1,4 @@
-import type { AgentInfo, Approval, Run, RunEventRecord, RuntimeStatus, Worktree } from "@pcc/protocol";
+import type { AgentInfo, Approval, Goal, Run, RunEventRecord, RuntimeStatus, Task, Worktree } from "@pcc/protocol";
 
 /** Everything the window shows. Changed only through `reduce`. */
 export interface State {
@@ -11,6 +11,8 @@ export interface State {
   /** Known runs by id. */
   runs: Record<string, Run>;
   approvals: Record<string, Approval>;
+  /** Newest first. */
+  goals: Goal[];
   /** Stored events by run, oldest first. */
   events: Record<string, RunEventRecord[]>;
   /** Text being written, by run. Starts with `CUT` when its beginning was missed. The stored event with the whole text replaces it. */
@@ -29,6 +31,7 @@ export const initialState: State = {
   agentsError: null,
   runs: {},
   approvals: {},
+  goals: [],
   events: {},
   drafts: {},
   limit: null,
@@ -40,6 +43,8 @@ export type Action =
   | { type: "agents"; agents: AgentInfo[] }
   | { type: "agents_failed"; error: string }
   | { type: "worktree"; agentId: string; worktree: Worktree | null }
+  | { type: "goals"; goals: Goal[] }
+  | { type: "goal"; goal: Goal }
   | { type: "history"; runs: Run[] }
   | { type: "events"; runId: string; events: RunEventRecord[] }
   | { type: "event"; record: RunEventRecord };
@@ -102,6 +107,13 @@ export function reduce(state: State, action: Action): State {
         ...state,
         agents: state.agents?.map((agent) => (agent.id === action.agentId ? { ...agent, worktree: action.worktree } : agent)) ?? null,
       };
+    case "goals":
+      return { ...state, goals: action.goals };
+    case "goal": {
+      const { goal } = action;
+      const isKnown = state.goals.some(({ id }) => id === goal.id);
+      return { ...state, goals: isKnown ? state.goals.map((known) => (known.id === goal.id ? goal : known)) : [goal, ...state.goals] };
+    }
     case "history":
       return { ...state, runs: mergeRuns(state.runs, action.runs) };
     case "events":
@@ -185,6 +197,31 @@ export function agentState(state: State, agent: AgentInfo): AgentState {
   if (agent.status !== "active") return "paused";
   const last = runs.at(-1);
   return last?.status === "failed" || last?.status === "interrupted" ? "problem" : "ready";
+}
+
+const NEEDS_OWNER = new Set<Goal["status"]>(["proposed", "paused", "review"]);
+export const goalIsOpen = ({ status }: Goal): boolean => status !== "done" && status !== "cancelled";
+export const goalNeedsOwner = ({ status }: Goal): boolean => NEEDS_OWNER.has(status);
+
+/** The run that works on a task right now, or on the goal itself without `taskId`. */
+export const currentRun = (state: State, goalId: string, taskId: string | null): Run | undefined =>
+  Object.values(state.runs).find((run) => run.goal_id === goalId && run.task_id === taskId && !isOver(run));
+
+/** Tasks by how much has to be done before them. What is in one column can run at the same time. */
+export function taskColumns(tasks: Task[]): Task[][] {
+  const depth = new Map<string, number>();
+  const depthOf = (task: Task): number => {
+    const known = depth.get(task.id);
+    if (known !== undefined) return known;
+    depth.set(task.id, 0); // The runtime refuses circles. If there is one, this ends anyway.
+    const before = tasks.filter(({ id }) => task.depends_on.includes(id));
+    const value = before.length === 0 ? 0 : Math.max(...before.map(depthOf)) + 1;
+    depth.set(task.id, value);
+    return value;
+  };
+  const columns: Task[][] = [];
+  for (const task of tasks) (columns[depthOf(task)] ??= []).push(task);
+  return columns;
 }
 
 /** Agents by project. Agents whose project is unknown come last. */
