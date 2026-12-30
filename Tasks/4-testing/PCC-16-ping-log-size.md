@@ -1,5 +1,6 @@
 # PCC-16 Smaller ping log response, and old pings cleared
 
+- **ID:** T-0003
 - **Project / priority:** PCC, P5 · **Tier:** T1 for the response, T3 for deleting rows · **Owner:** agent · **Effort:** half a day · **Cost:** $0
 - **Touches:** `packages/db/src/ping-logs.ts`, `lib/health-check.ts`, `lib/ping-wire.ts`, `lib/ping-stats.ts`, `lib/api-client.ts`, `app/api/ping-logs/`, ping type
 

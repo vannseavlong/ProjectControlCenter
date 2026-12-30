@@ -1,5 +1,6 @@
 # PCC-03 Portfolio overview page
 
+- **ID:** T-0009
 - **Project / priority:** PCC, P5 · **Tier:** T3 (new sheet tab) · **Owner:** agent · **Effort:** 1 day · **Cost:** $0
 - **Depends on:** none
 - **Touches:** `packages/types/src/portfolio.ts` (new) and `index.ts`, `packages/db/schemas/admin/portfolio.ts` (new), `packages/db/src/*`, `apps/web/src/app/api/portfolio/**`, `apps/web/src/app/(app)/portfolio/`, `lib/portfolio.ts`, `lib/api-client.ts`, `hooks/usePortfolio.ts`, `components/nav-items.ts`, `components/Portfolio*.tsx`, `lib/offline.ts` (no change: portfolio is not cached offline)

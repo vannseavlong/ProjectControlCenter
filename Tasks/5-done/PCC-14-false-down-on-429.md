@@ -1,5 +1,6 @@
 # PCC-14 Sleeping backends shown as down
 
+- **ID:** T-0012
 - **Project / priority:** PCC, P5 · **Tier:** T1 · **Owner:** agent · **Effort:** 1 hour · **Cost:** $0
 - **Touches:** `apps/web/src/lib/render.ts`, `apps/web/src/lib/ping-record.ts`, their tests, `ARCHITECTURE.md`
 

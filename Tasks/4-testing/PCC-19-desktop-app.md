@@ -1,5 +1,6 @@
 # PCC-19 Desktop app
 
+- **ID:** T-0006
 - **Project / priority:** PCC, P5 · **Tier:** T3 (agent permissions) · **Owner:** agent · **Cost:** $0
 - **Plan:** phase 2 of `Tasks/_plans/PCC-multi-agent-desktop-audit.md`
 

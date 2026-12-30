@@ -1,5 +1,6 @@
 # PCC-18 Local runtime: parallel agents, live output, approvals
 
+- **ID:** T-0005
 - **Project / priority:** PCC, P5 · **Tier:** T3 (sheet schema, agent permissions) · **Owner:** agent · **Cost:** $0
 - **Plan:** phase 1 of `Tasks/_plans/PCC-multi-agent-desktop-audit.md`
 

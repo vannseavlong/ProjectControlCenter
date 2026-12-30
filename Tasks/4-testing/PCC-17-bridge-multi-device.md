@@ -1,5 +1,6 @@
 # PCC-17 Safe agent bridge on several computers
 
+- **ID:** T-0004
 - **Project / priority:** PCC, P5 · **Tier:** T3 (sheet schema, agent permissions) · **Owner:** agent · **Cost:** $0
 - **Plan:** phase 0 of `Tasks/_plans/PCC-multi-agent-desktop-audit.md`
 

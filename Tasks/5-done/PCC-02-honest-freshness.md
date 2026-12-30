@@ -1,5 +1,6 @@
 # PCC-02 Dashboard and widget show stale data as stale
 
+- **ID:** T-0008
 - **Project / priority:** PCC, P5 · **Tier:** T2 (shared read rules, API parameter) · **Owner:** agent · **Effort:** 0.5 day · **Cost:** $0
 - **Depends on:** none
 - **Touches:** `apps/web/src/lib/freshness.ts` and `lib/ping-stats.ts` (new), `lib/format.ts`, `app/(app)/page.tsx`, `app/(app)/backend/page.tsx`, `app/api/ping-logs/route.ts`, `lib/widget/summary.ts`, their tests

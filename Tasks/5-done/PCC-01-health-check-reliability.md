@@ -1,5 +1,6 @@
 # PCC-01 Health check finishes in time and fails closed
 
+- **ID:** T-0007
 - **Project / priority:** PCC, P5 · **Tier:** T3 (cron secret) · **Owner:** agent · **Effort:** 0.5 day · **Cost:** $0
 - **Depends on:** none
 - **Touches:** `apps/web/src/app/api/cron/health-check/`, `apps/web/src/lib/health-check.ts` (new), `lib/ping-record.ts`, `lib/cron-auth.ts` (new), their tests

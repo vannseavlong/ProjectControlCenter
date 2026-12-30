@@ -1,5 +1,6 @@
 # PCC-13 Daily portfolio update
 
+- **ID:** T-0011
 - **Project / priority:** PCC, P5 · **Tier:** T3 (new key, new sheet column) · **Owner:** agent · **Effort:** half a day · **Cost:** $0
 - **Depends on:** PCC-03
 - **Touches:** `apps/web/src/lib/access-token.ts`, `portfolio-key.ts`, `portfolio-store.ts`, `portfolio.ts`, `widget/token.ts`, `app/api/portfolio-sync/`, `app/api/portfolio-key/`, `app/api/portfolio/route.ts`, `app/api/settings/route.ts`, `proxy.ts`, `components/PortfolioKeyCard.tsx`, `components/PortfolioCard.tsx`, `packages/db/schemas/admin/portfolio.ts`, `packages/types/src/portfolio.ts`

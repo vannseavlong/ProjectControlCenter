@@ -1,5 +1,6 @@
 # PCC-15 Pause backends, quick actions on the dashboard
 
+- **ID:** T-0002
 - **Project / priority:** PCC, P5 · **Tier:** T3 (new sheet column) · **Owner:** agent · **Effort:** half a day · **Cost:** $0
 - **Touches:** `projects` schema and type, `packages/db/src/projects.ts`, `lib/backends.ts`, `lib/wake-all.ts`, `lib/health-check.ts`, `lib/widget/summary.ts`, `app/api/projects/[id]/route.ts`, `components/BackendActions.tsx`, `components/BackendQuickActions.tsx`, the dashboard and backend pages
 
