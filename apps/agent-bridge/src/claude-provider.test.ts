@@ -31,6 +31,7 @@ function start(prompt: string, extra: Partial<TurnOptions> = {}) {
     cancelled: [] as string[],
   };
   const turn: Turn = claudeProvider.startTurn({
+    accountFolder: null,
     cwd: dir,
     prompt,
     fullAccess: false,
@@ -64,7 +65,7 @@ afterEach(() => {
 
 it("runs a turn and reports session, process and answer", async () => {
   const { turn, seen } = start("hello");
-  expect(await turn.done).toEqual({ outcome: "done", text: "All good.", denied: [], exitCode: 0, costUsd: 0.01 });
+  expect(await turn.done).toEqual({ outcome: "done", text: "All good.", denied: [], exitCode: 0, usage: { input_tokens: 130, output_tokens: 7, cost_usd: 0.01 } });
   expect(seen.pids).toHaveLength(1);
   const [args] = launches();
   expect(args!.slice(-2)).toEqual(["--session-id", seen.sessions[0]]);
@@ -77,6 +78,62 @@ it("does not ask with full access", async () => {
   expect(seen.approvals).toEqual([]);
   expect(launches()[0]).toContain("bypassPermissions");
   expect(launches()[0]).not.toContain("--permission-prompt-tool");
+});
+
+it("runs commands in the sandbox, asks for all others, and keeps the bridge's own files and credentials away", async () => {
+  vi.stubEnv("ADMIN_OAUTH_REFRESH_TOKEN", "test");
+  await start("hello").turn.done;
+  await start("hello", { fullAccess: true }).turn.done;
+  const [limited, full] = launches();
+  const settings = JSON.parse(limited![limited!.indexOf("--settings") + 1]!);
+  expect(settings.permissions.ask).toEqual(["Bash"]);
+  expect(settings.sandbox).toMatchObject({ enabled: true, autoAllowBashIfSandboxed: true });
+  for (const name of ["bridge.env", "pcc.db", "runtime.sock", "backups"]) {
+    expect(settings.sandbox.filesystem.denyRead).toContain(join(config.stateDir, name));
+  }
+  expect(settings.permissions.deny).toContain(`Read(/${join(config.stateDir, "bridge.env")})`);
+  expect(settings.sandbox.filesystem.denyRead).not.toContain(join(config.stateDir, "worktrees"));
+  expect(full).not.toContain("--settings");
+  const launched = logged().filter((entry) => entry.args);
+  expect(launched.map((entry) => "sheetToken" in entry)).toEqual([false, false]);
+});
+
+it("says when a command would leave the sandbox, and which server it wants to reach", async () => {
+  const { turn, seen, asked } = start("ASK SANDBOX");
+  await asked(2);
+  expect(seen.approvals).toEqual([
+    { requestId: "r1", tool: "Bash outside the sandbox", detail: "git push" },
+    { requestId: "r2", tool: "Network access", detail: "a.test" },
+  ]);
+  turn.answer("r1", "allow");
+  turn.answer("r2", "deny");
+  expect(await turn.done).toMatchObject({ denied: ["Network access: a.test"] });
+  expect(replies()[0]).toMatchObject({ updatedInput: { dangerouslyDisableSandbox: true } });
+});
+
+it("offers this program's tools before the prompt arrives, and tells the agent what went wrong", async () => {
+  const add = {
+    name: "add",
+    description: "Adds",
+    schema: { type: "object" },
+    run: async ({ a, b }: Record<string, unknown>) => {
+      if (typeof a !== "number" || typeof b !== "number") throw new Error("Two numbers, please.");
+      return String(a + b);
+    },
+  };
+  const { turn } = start("TOOLS", { tools: [add], readOnly: true, protect: ["/shared/.git"], budgetUsd: 3 });
+  expect(JSON.parse((await turn.done).text)).toEqual({
+    tools: [{ name: "add", description: "Adds", inputSchema: { type: "object" } }],
+    answers: [["3", false], ["Two numbers, please.", true], ["There is no such tool.", true]],
+  });
+  const [args] = launches();
+  const after = (flag: string) => args![args!.indexOf(flag) + 1]!;
+  expect(after("--disallowedTools")).toBe("AskUserQuestion,Edit,Write,NotebookEdit");
+  expect(after("--max-budget-usd")).toBe("3");
+  const { permissions, sandbox } = JSON.parse(after("--settings"));
+  expect(permissions.allow).toEqual(["mcp__pcc__*"]);
+  expect(sandbox.allowUnsandboxedCommands).toBe(false);
+  expect(sandbox.filesystem.denyWrite).toEqual(expect.arrayContaining([dir, "/shared/.git"]));
 });
 
 it("passes on an approval with the unchanged input", async () => {
@@ -214,7 +271,7 @@ it("reports a launch that fails", async () => {
 
 it("shows what a crashed process left behind", async () => {
   const result = await start("CRASH").turn.done;
-  expect(result).toMatchObject({ outcome: "failed", exitCode: 3, costUsd: null });
+  expect(result).toMatchObject({ outcome: "failed", exitCode: 3, usage: { cost_usd: null } });
   expect(result.text).toBe("Segmentation something\n--- stderr ---\nit broke");
 });
 
@@ -238,6 +295,7 @@ it("translates messages and leaves out thinking and the words of subagents", asy
     { type: "tool_result", tool_use_id: "t1", is_error: false, preview: "y".repeat(2000) },
     { type: "limit", blocked: false, window: "five_hour", used: 0.1, resets_at: "2026-12-29T04:10:00.000Z" },
     { type: "limit", blocked: true, window: "new_window", used: null, resets_at: null },
+    { type: "limit", blocked: false, window: "paid", used: null, resets_at: null },
   ]);
 });
 
@@ -260,11 +318,22 @@ it("survives callbacks that throw, and denies what nobody was asked about", asyn
 });
 
 it("accepts only a CLI that can ask for approval", async () => {
-  const flags = "--input-format --output-format --include-partial-messages --permission-mode --session-id --resume";
+  const flags = "--input-format --output-format --include-partial-messages --permission-mode --session-id --resume --settings";
   vi.stubEnv("FAKE_CLAUDE_HELP", flags);
   await expect(claudeProvider.verify()).rejects.toThrow(/too old \(no --permission-prompt-tool\)/);
   vi.stubEnv("FAKE_CLAUDE_HELP", `${flags} --permission-prompt-tool`);
   await claudeProvider.verify();
   config.claudeBin = join(dir, "missing");
   await expect(claudeProvider.verify()).rejects.toThrow(/ENOENT/);
+});
+
+it("works with the account in its folder and says who is signed in", async () => {
+  vi.stubEnv("ANTHROPIC_API_KEY", "another account");
+  expect(await claudeProvider.whoIsSignedIn(null)).toEqual({ signed_in: true, detail: "me@example.com, pro" });
+  expect(await claudeProvider.whoIsSignedIn("/accounts/work")).toEqual({ signed_in: false, detail: null });
+  expect(logged()).toMatchObject([{ key: "another account" }, { folder: "/accounts/work" }]);
+  expect(logged()[1]).not.toHaveProperty("key");
+  expect(claudeProvider.signInCommand("/it's here")).toBe("CLAUDE_CONFIG_DIR='/it'\\''s here' claude auth login");
+  config.claudeBin = "/nowhere/claude";
+  await expect(claudeProvider.whoIsSignedIn(null)).rejects.toThrow(/ENOENT/);
 });

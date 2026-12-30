@@ -26,6 +26,11 @@ export const config = {
   maxParallel: envInt("AGENT_BRIDGE_MAX_PARALLEL", 3),
   /** Working time for one message. Waiting for the owner's answer does not count. */
   commandTimeoutMs: envInt("AGENT_BRIDGE_COMMAND_TIMEOUT_MS", 10 * 60_000),
+  /** Tasks in one goal. */
+  maxGoalTasks: envInt("AGENT_BRIDGE_MAX_GOAL_TASKS", 12),
+  /** Working time for one task of a goal, and what it may cost at list prices. */
+  taskTimeoutMs: envInt("AGENT_BRIDGE_TASK_TIMEOUT_MS", 30 * 60_000),
+  taskBudgetUsd: envInt("AGENT_BRIDGE_TASK_BUDGET_USD", 10),
   /** How long an agent waits for the owner's answer before its run is ended. */
   approvalWaitMs: envInt("AGENT_BRIDGE_APPROVAL_WAIT_MS", 12 * 60 * 60_000),
   /** Google Sheets cells cap out around 50,000 characters — truncate whatever `claude -p` returns
@@ -33,6 +38,9 @@ export const config = {
   maxResultLength: envInt("AGENT_BRIDGE_MAX_RESULT_LENGTH", 40_000),
   /** Override only if `claude` isn't on PATH under its usual name — not expected day-to-day. */
   claudeBin: process.env.AGENT_BRIDGE_CLAUDE_BIN ?? "claude",
+  codexBin: process.env.AGENT_BRIDGE_CODEX_BIN ?? "codex",
+  /** `off` runs agents' commands without Claude's sandbox. Codex always has its own. They then ask unless Claude's settings allow them. */
+  sandbox: process.env.AGENT_BRIDGE_SANDBOX !== "off",
   /** Wait between SIGINT, SIGTERM and SIGKILL when a run passes its time limit. */
   killGraceMs: envInt("AGENT_BRIDGE_KILL_GRACE_MS", 10_000),
   /** How long to wait for output after the CLI has exited. A program it left behind can hold it open. */

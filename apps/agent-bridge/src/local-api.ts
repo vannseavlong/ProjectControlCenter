@@ -2,6 +2,8 @@ import { chmodSync, lstatSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import type {
+  AccountInfo,
+  Goal,
   RunEventRecord,
   RuntimeHandlers,
   RuntimeMethod,
@@ -17,6 +19,8 @@ const CLOSE_GRACE_MS = 500;
 
 export interface LocalApi {
   publish(record: RunEventRecord): void;
+  publishGoal(goal: Goal): void;
+  publishAccounts(accounts: AccountInfo[]): void;
   close(): Promise<void>;
 }
 
@@ -71,12 +75,53 @@ function wholeNumber(fields: Fields, name: string, min: number): number {
   return value;
 }
 
+const taskId = (fields: Fields) => (fields.task_id === undefined ? {} : { task_id: text(fields, "task_id") });
+
 /** Throws when a parameter is missing or wrong. Fields that are not in the protocol are dropped. */
 const readParams: { [M in RuntimeMethod]: (fields: Fields) => RuntimeMethods[M]["params"] } = {
   status: () => ({}),
   subscribe: () => ({}),
   shutdown: () => ({}),
   "agents.list": (fields) => ({ fresh: fields.fresh === true }),
+  "worktrees.create": (fields) => ({ agent_id: text(fields, "agent_id") }),
+  "worktrees.remove": (fields) => ({ agent_id: text(fields, "agent_id") }),
+  "worktrees.commit": (fields) => ({ agent_id: text(fields, "agent_id"), message: text(fields, "message") }),
+  "worktrees.merge": (fields) => ({ agent_id: text(fields, "agent_id"), base: text(fields, "base") }),
+  "goals.list": () => ({}),
+  "goals.create": (fields) => ({ manager_id: text(fields, "manager_id"), text: text(fields, "text") }),
+  "goals.start": (fields) => ({ goal_id: text(fields, "goal_id"), plan: text(fields, "plan") }),
+  "goals.drop": (fields) => ({ goal_id: text(fields, "goal_id"), plan: text(fields, "plan") }),
+  "goals.message": (fields) => ({ goal_id: text(fields, "goal_id"), text: text(fields, "text") }),
+  "goals.pause": (fields) => ({ goal_id: text(fields, "goal_id") }),
+  "goals.resume": (fields) => ({ goal_id: text(fields, "goal_id") }),
+  "goals.cancel": (fields) => ({ goal_id: text(fields, "goal_id") }),
+  "goals.update": (fields) => ({ goal_id: text(fields, "goal_id") }),
+  "goals.merge": (fields) => ({ goal_id: text(fields, "goal_id"), base: text(fields, "base") }),
+  "goals.changes": (fields) => ({ goal_id: text(fields, "goal_id"), ...taskId(fields) }),
+  "goals.diff": (fields) => ({ goal_id: text(fields, "goal_id"), ...taskId(fields), path: text(fields, "path") }),
+  "tasks.retry": (fields) => ({ goal_id: text(fields, "goal_id"), task_id: text(fields, "task_id") }),
+  "tasks.accept": (fields) => ({ goal_id: text(fields, "goal_id"), task_id: text(fields, "task_id") }),
+  stop_all: () => ({}),
+  "accounts.list": () => ({}),
+  "accounts.add": (fields) => {
+    const { provider } = fields;
+    if (provider !== "claude" && provider !== "codex") throw new Error('"provider" must be "claude" or "codex"');
+    return { provider, name: text(fields, "name") };
+  },
+  "accounts.check": (fields) => ({ account_id: text(fields, "account_id") }),
+  "accounts.remove": (fields) => ({ account_id: text(fields, "account_id") }),
+  "accounts.unblock": (fields) => ({ account_id: text(fields, "account_id") }),
+  "agents.handoff": (fields) => ({ agent_id: text(fields, "agent_id") }),
+  "agents.use_account": (fields) => ({
+    agent_id: text(fields, "agent_id"),
+    account_id: text(fields, "account_id"),
+    handoff: fields.handoff === "" ? "" : text(fields, "handoff"),
+    last_run_id: fields.last_run_id === null || fields.last_run_id === undefined ? fields.last_run_id : text(fields, "last_run_id"),
+  }),
+  "changes.list": (fields) => ({ agent_id: text(fields, "agent_id") }),
+  "changes.diff": (fields) => ({ agent_id: text(fields, "agent_id"), path: text(fields, "path") }),
+  "files.list": (fields) => ({ agent_id: text(fields, "agent_id"), path: fields.path === "" ? "" : text(fields, "path") }),
+  "files.read": (fields) => ({ agent_id: text(fields, "agent_id"), path: text(fields, "path") }),
   "agents.forget": (fields) => ({ agent_id: text(fields, "agent_id") }),
   "runs.start": (fields) => ({ agent_id: text(fields, "agent_id"), instruction: text(fields, "instruction") }),
   "runs.list": (fields) => ({
@@ -180,13 +225,16 @@ export async function startLocalApi(path: string, handlers: RuntimeHandlers): Pr
   await listen(server, path);
   if (process.platform !== "win32") chmodSync(path, 0o600);
 
+  function push(message: RuntimePush): void {
+    if (subscribers.size === 0) return;
+    const line = `${JSON.stringify(message)}\n`;
+    for (const socket of subscribers) send(socket, line);
+  }
+
   return {
-    publish(record) {
-      if (subscribers.size === 0) return;
-      const push: RuntimePush = { event: record };
-      const line = `${JSON.stringify(push)}\n`;
-      for (const socket of subscribers) send(socket, line);
-    },
+    publish: (record) => push({ event: record }),
+    publishGoal: (goal) => push({ goal }),
+    publishAccounts: (accounts) => push({ accounts }),
     close() {
       closing = true;
       return new Promise((resolve) => {

@@ -1,16 +1,25 @@
 import type { AgentInfo, RunEventRecord } from "@pcc/protocol";
-import { Badge, Button, StatusDot } from "@pcc/ui";
+import { Badge, Button, cn, StatusDot } from "@pcc/ui";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { errorText, STATE_LABEL, STATE_TONE } from "../lib/format";
-import { agentState, isOver, runsOf } from "../lib/state";
+import { describeLimit, errorText, PROVIDER_LABEL, resetText, STATE_LABEL, STATE_TONE } from "../lib/format";
+import { agentState, isOver, reachedLimit, runsOf } from "../lib/state";
 import type { Runtime } from "../lib/useRuntime";
+import { ChangesTab } from "./ChangesTab";
 import { Composer } from "./Composer";
+import { FilesTab } from "./FilesTab";
 import { RunView } from "./RunView";
+import { SwitchAccount } from "./SwitchAccount";
+import { TerminalTab } from "./TerminalTab";
 
 /** One list for all, so a run without events is not drawn again for nothing. */
 const NO_EVENTS: RunEventRecord[] = [];
 
+const VIEWS = ["Conversation", "Changes", "Files", "Terminal"] as const;
+export type AgentView = (typeof VIEWS)[number];
+
 interface AgentPaneProps {
+  view: AgentView;
+  onView: (view: AgentView) => void;
   agent: AgentInfo;
   runtime: Runtime;
   text: string;
@@ -19,8 +28,8 @@ interface AgentPaneProps {
   now: number;
 }
 
-/** The conversation with one agent. */
-export function AgentPane({ agent, runtime, text, onText, blocked, now }: AgentPaneProps) {
+/** One agent: its conversation, and the folder it works in. */
+export function AgentPane({ view, onView, agent, runtime, text, onText, blocked, now }: AgentPaneProps) {
   const { state, loadHistory, forget, send, stop } = runtime;
   const online = state.connection === "open";
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -52,8 +61,14 @@ export function AgentPane({ agent, runtime, text, onText, blocked, now }: AgentP
   });
 
   const runs = runsOf(state, agent.id);
+  const folder = agent.worktree?.cwd ?? agent.folder;
   const status = agentState(state, agent);
   const busy = runs.some((run) => !isOver(run));
+  // What only waits is no reason: it can be the account it waits for.
+  const working = runs.some(({ status: now }) => now === "running" || now === "waiting");
+  const [switching, setSwitching] = useState(false);
+  const account = state.accounts.find(({ id }) => id === agent.account_id);
+  const reached = account && reachedLimit(account, now);
 
   async function startOver() {
     try {
@@ -70,13 +85,70 @@ export function AgentPane({ agent, runtime, text, onText, blocked, now }: AgentP
         <h1 className="text-base font-semibold">{agent.name}</h1>
         <StatusDot tone={STATE_TONE[status]} label={STATE_LABEL[status]} />
         {agent.full_access ? <Badge variant="destructive">Full access, never asks</Badge> : null}
-        <span className="min-w-0 flex-1 truncate text-right font-mono text-xs text-muted-foreground" title={agent.folder}>
-          {agent.folder || "No folder set"}
+        <span className="min-w-0 flex-1 truncate text-right font-mono text-xs text-muted-foreground" title={folder}>
+          {folder || "No folder set"}
         </span>
+        {account ? (
+          <Button
+            variant="secondary"
+            className="h-7 max-w-56 px-2 text-xs"
+            aria-expanded={switching}
+            title={working ? "Not while it works" : "Change account"}
+            disabled={!online || working}
+            onClick={() => {
+              setNote(null);
+              onView("Conversation");
+              setSwitching(!switching);
+            }}
+          >
+            <span className="truncate">
+              Account: {account.name}
+              {account.name === PROVIDER_LABEL[account.provider] ? "" : ` (${PROVIDER_LABEL[account.provider]})`}
+            </span>
+          </Button>
+        ) : null}
         <Button variant="secondary" className="h-7 px-2 text-xs" disabled={!online || busy} onClick={() => void startOver()}>
           New conversation
         </Button>
       </header>
+      <div role="tablist" aria-label={agent.name} className="flex gap-1 border-b border-border px-4 py-1.5">
+        {VIEWS.map((name) => (
+          <button
+            key={name}
+            type="button"
+            role="tab"
+            aria-selected={view === name}
+            className={cn(
+              "rounded-md px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+              view === name && "bg-accent text-foreground",
+            )}
+            onClick={() => onView(name)}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+      {view === "Changes" ? <ChangesTab agent={agent} runtime={runtime} busy={busy} /> : null}
+      {view === "Files" ? <FilesTab key={folder} agentId={agent.id} call={runtime.call} /> : null}
+      {view === "Terminal" ? <TerminalTab agentId={agent.id} folder={folder} /> : null}
+      <div className={cn("flex min-h-0 flex-1 flex-col", view !== "Conversation" && "hidden")}>
+      {switching && account ? (
+        <SwitchAccount
+          agent={agent}
+          accounts={state.accounts}
+          call={runtime.call}
+          now={now}
+          onDone={(text) => {
+            setSwitching(false);
+            setNote(text);
+          }}
+        />
+      ) : reached && account ? (
+        <p role="status" className="border-b border-border px-5 py-2 text-xs text-status-sleeping">
+          “{account.name}”: {describeLimit(reached)}
+          {resetText(reached)}. {reached.resets_at ? "Messages wait until then. You can also change the account." : "Messages wait. Try again under Accounts, or change the account."}
+        </p>
+      ) : null}
       {note ? (
         <p role="status" className="border-b border-border px-5 py-2 text-xs text-muted-foreground">
           {note}
@@ -130,6 +202,7 @@ export function AgentPane({ agent, runtime, text, onText, blocked, now }: AgentP
           />
           {busy && !blocked ? <p className="mt-1.5 text-xs text-muted-foreground">It is busy, so a new message waits its turn.</p> : null}
         </div>
+      </div>
       </div>
     </div>
   );

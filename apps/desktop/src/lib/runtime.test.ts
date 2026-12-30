@@ -6,7 +6,7 @@ let onLine: (connection: number, line: string) => void;
 let onClosed: (connection: number) => void;
 let sent: { id: number; method: string }[];
 let connections: number;
-const listener = { onOpen: vi.fn(), onLost: vi.fn(), onEvent: vi.fn() };
+const listener = { onOpen: vi.fn(), onLost: vi.fn(), onEvent: vi.fn(), onGoal: vi.fn(), onAccounts: vi.fn() };
 const shell = {
   connect: vi.fn(async () => ++connections),
   sendLine: vi.fn(async (line: string) => {
@@ -64,4 +64,15 @@ it("keeps trying while the runtime is not running", async () => {
   await expect(client.call("status", {})).rejects.toThrow("not running");
   await vi.advanceTimersByTimeAsync(4_000);
   expect(listener.onOpen).toHaveBeenCalledTimes(1);
+});
+
+it("passes goals on, and gives Git work for goals and tasks more time", async () => {
+  const client = await connected();
+  onLine(connections, JSON.stringify({ goal: { id: "g1" } }));
+  expect(listener.onGoal).toHaveBeenCalledWith({ id: "g1" });
+  const settled = vi.fn();
+  client.call("goals.merge", { goal_id: "g1", base: "main" }).then(settled, settled);
+  client.call("tasks.accept", { goal_id: "g1", task_id: "T1" }).then(settled, settled);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(settled).not.toHaveBeenCalled();
 });

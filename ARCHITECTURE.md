@@ -22,7 +22,7 @@ flowchart TB
     Services["Your backends and frontends"]
     VercelAPI["Vercel API"]
     subgraph local["Each of your computers"]
-        Bridge["agent-bridge daemon"] --> CLI["Claude Code CLI<br/>up to 3 at once"]
+        Bridge["agent-bridge daemon"] --> CLI["Claude Code or Codex<br/>up to 3 at once"]
         Bridge --> Local[("SQLite in ~/.pcc")]
         Desktop["Desktop app (macOS)"] <-->|"private socket, live"| Bridge
     end
@@ -199,7 +199,16 @@ backend does not call it either.
 | Several computers, agent status, parallel agents | Built 2026-12-29. Not yet run against the production sheet | `apps/agent-bridge`, `lib/devices.ts`, `api/devices` |
 | Allow, deny or stop an agent from the portal | Built 2026-12-29. Not yet run against the production sheet | `api/run-signals`, `apps/agent-bridge/src/runtime.ts` |
 | Live agent output | On the computer only: in the desktop app, or `pnpm --filter @pcc/agent-bridge watch` | `packages/protocol`, `packages/local-db` |
-| Desktop app: conversations, approvals, menu bar, notifications | Built 2026-12-30, macOS only. Not yet run against the production sheet | `apps/desktop` |
+| Desktop app: conversations, approvals, menu bar, notifications | Built 2026-12-30, macOS only. Used with the production sheet | `apps/desktop` |
+| Own copy of a project per agent: changes, commit, merge | Built 2026-12-30, desktop app only | `apps/agent-bridge/src/worktrees.ts`, `changes.ts` |
+| Goals: a manager agent plans, others work in parallel, the owner merges | Built 2026-12-30, desktop app only | `apps/agent-bridge/src/goals.ts`, `goal-prompts.ts` |
+| Several accounts per computer, waiting at a usage limit, handoff between accounts | Built 2026-12-30, desktop app only | `apps/agent-bridge/src/accounts.ts`, `handoff.ts` |
+| Codex agents | Built 2026-12-30 against Codex 0.180.0 with a simulated model. Never used with a real OpenAI account | `apps/agent-bridge/src/codex-provider.ts` |
+| Usage per account, last 7 days | Built 2026-12-30, from what the vendor reports at the end of a run. Runs without a report are counted and named | `accounts.ts`, `packages/local-db` |
+| Commands by voice or text in the desktop app | Built 2026-12-30, English only, recognised on the Mac. Speech was tested with simulated words, not with a microphone | `apps/desktop/src/lib/commands.ts`, `src-tauri/src/speech.rs` |
+| Gemini agents | Not built. Google allows it with an API key only, not with a Google login | |
+| File viewer and terminal in the desktop app | Built 2026-12-30 | `apps/agent-bridge/src/files.ts`, `apps/desktop/src-tauri/src/terminal.rs` |
+| Sandbox for agents' commands | Built 2026-12-30, not for full access | `apps/agent-bridge/src/sandbox.ts` |
 | Remote terminal | Not built, design only | `Tasks/agent-bridge.md` §7 |
 | Render and Vercel tokens typed in Settings | Saved but never read. The code uses environment variables | `lib/env.ts` |
 | Alerts | Not built | |

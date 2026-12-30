@@ -30,6 +30,8 @@ struct Board {
     open: HashSet<String>,
     /// Running and waiting runs: id to agent name and whether it waits.
     runs: HashMap<String, (String, bool)>,
+    /// Last known status of goals, by id.
+    goals: HashMap<String, String>,
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -55,12 +57,18 @@ impl Board {
                 body: format!("{fresh} open question{}.", if fresh == 1 { "" } else { "s" }),
             });
         }
+        if message["goal"].is_object() {
+            return self.goal_changed(&message["goal"]);
+        }
         let event = &message["event"]["event"];
         match text(event, "type") {
             "approval_changed" => self.approval_changed(&event["approval"]),
             "run_changed" => {
                 let run = &event["run"];
                 self.run_changed(run);
+                if !text(run, "goal_id").is_empty() {
+                    return None; // One step of many. The goal says when it needs the owner.
+                }
                 let title = match text(run, "status") {
                     "done" => "is done",
                     "failed" => "could not finish",
@@ -84,6 +92,23 @@ impl Board {
         let agent = self.runs.get(text(approval, "run_id")).map_or("An agent", |(name, _)| name);
         let notice = Notice { title: format!("{agent} needs you"), body: format!("Asks to use {}.", text(approval, "tool")) };
         self.open.insert(id.to_string()).then_some(notice)
+    }
+
+    /// Only when a goal starts to wait for the owner, and not when the owner made it wait.
+    fn goal_changed(&mut self, goal: &Value) -> Option<Notice> {
+        let status = text(goal, "status");
+        let before = self.goals.insert(text(goal, "id").into(), status.into());
+        if before.as_deref() == Some(status) {
+            return None;
+        }
+        let title = match status {
+            "proposed" if goal["tasks"].as_array().is_some_and(|tasks| tasks.is_empty()) => "A question about your goal",
+            "proposed" => "A plan is ready for you",
+            "review" => "A goal is ready for your review",
+            "paused" if !text(goal, "note").contains("by you") && !text(goal, "note").contains("You stopped") => "A goal needs you",
+            _ => return None,
+        };
+        Some(Notice { title: title.into(), body: first_line(text(goal, "text")) })
     }
 
     fn run_changed(&mut self, run: &Value) {
@@ -183,6 +208,21 @@ mod tests {
         let unanswered = run("r5", "stopped").replace("\"instruction\"", "\"result\":\"Stopped: a question was not answered for 12 hours.\",\"instruction\"");
         assert_eq!(board.read(&unanswered).unwrap().title, "Ada was stopped, a question was not answered");
         assert_eq!(board.read(&run("r3", "failed")).unwrap().title, "Ada could not finish");
+    }
+
+    #[test]
+    fn announces_a_goal_when_it_starts_to_wait_and_not_each_step() {
+        let goal = |status: &str, note: &str| format!(r#"{{"goal":{{"id":"g","text":"Better shop","status":"{status}","note":"{note}","tasks":[{{}}]}}}}"#);
+        let mut board = Board::default();
+        assert_eq!(board.read(&goal("planning", "")), None);
+        let notice = board.read(&goal("proposed", "")).unwrap();
+        assert_eq!(notice, Notice { title: "A plan is ready for you".into(), body: "Better shop".into() });
+        assert_eq!(board.read(&goal("proposed", "")), None);
+        assert_eq!(board.read(&run("r1", "done").replace("\"instruction\"", "\"goal_id\":\"g\",\"instruction\"")), None);
+        assert_eq!(board.read(&goal("paused", "Paused by you.")), None);
+        board.read(&goal("running", ""));
+        assert_eq!(board.read(&goal("paused", "T1 did not finish")).unwrap().title, "A goal needs you");
+        assert_eq!(board.read(&goal("review", "")).unwrap().title, "A goal is ready for your review");
     }
 
     #[test]

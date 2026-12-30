@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Goal } from "@pcc/protocol";
 import { openLocalDb, type LocalDb } from "./index";
 
 let folder: string;
@@ -59,15 +60,45 @@ describe("file", () => {
     const run = newRun();
     db.close();
     const raw = new Database(path);
+    const version = raw.pragma("user_version", { simple: true }) as number;
     raw.pragma("user_version = 99");
     raw.close();
     expect(() => openLocalDb(path)).toThrow(/newer version.*99/);
     const again = new Database(path);
     expect(again.pragma("user_version", { simple: true })).toBe(99);
-    again.pragma("user_version = 1");
+    again.pragma(`user_version = ${version}`);
     again.close();
     db = openLocalDb(path);
     expect(db.getRun(run.id)).toEqual(run);
+  });
+
+  it("keeps a copy from before an update", () => {
+    const old = join(folder, "old.db");
+    const before = openLocalDb(old);
+    for (const [agent_id, instruction, session] of [["a1", "old", "s1"], ["a2", "other", "s3"], ["a1", "new", "s2"]] as const) {
+      const { id } = before.createRun({ agent_id, agent_name: "Ada", command_id: null, instruction, cwd: "/work" });
+      before.setRunSession(id, session);
+      before.endRun(id, { status: "done", result: "ok" });
+    }
+    before.close();
+    const raw = new Database(old);
+    raw.exec(`DROP TABLE placements; DROP TABLE accounts; DROP INDEX runs_by_session; ALTER TABLE sessions DROP COLUMN after_run;
+      ALTER TABLE runs DROP COLUMN account_id; ALTER TABLE runs DROP COLUMN input_tokens;
+      ALTER TABLE runs DROP COLUMN output_tokens; ALTER TABLE runs DROP COLUMN cost_usd;
+      INSERT INTO sessions VALUES ('a1', 's2'), ('a2', ''); CREATE TABLE note (x); INSERT INTO note VALUES (7)`);
+    raw.pragma("user_version = 3");
+    raw.close();
+    const updated = openLocalDb(old);
+    expect(updated.getSession("a1")).toBe("s2");
+    // Only what belongs to the conversation that goes on.
+    expect(updated.conversation("a1", 9).map(({ instruction }) => instruction)).toEqual(["new"]);
+    expect(updated.conversation("a2", 9)).toEqual([]);
+    expect(updated.listAccounts()).toMatchObject([{ id: "claude", provider: "claude", folder: null, limits: [] }]);
+    updated.close();
+    const copy = new Database(join(folder, "backups", "before-version-4.db"), { readonly: true });
+    expect(copy.pragma("user_version", { simple: true })).toBe(3);
+    expect(copy.prepare("SELECT x FROM note").get()).toEqual({ x: 7 });
+    copy.close();
   });
 
   it("changes nothing when a migration fails", () => {
@@ -222,6 +253,19 @@ it("replaces sessions, outcomes and processes, and deletes them", () => {
   expect(db.listProcesses()).toEqual([{ run_id: run.id, pid: 2, started: "y" }]);
   db.deleteProcess(run.id);
   expect(db.listProcesses()).toEqual([]);
+});
+
+it("keeps goals, newest first, and says which runs belong to one", () => {
+  const goal = (id: string, text: string) => ({ id, text, tasks: [{ id: "T1" }] }) as unknown as Goal;
+  db.saveGoal(goal("g1", "old"));
+  db.saveGoal(goal("g2", "x"));
+  db.saveGoal(goal("g1", "new"));
+  expect(db.listGoals().map(({ id, text }) => [id, text])).toEqual([["g2", "x"], ["g1", "new"]]);
+  expect(db.getGoal("g1")).toEqual(goal("g1", "new"));
+  expect(db.getGoal("none")).toBeNull();
+  expect(newRun()).toMatchObject({ goal_id: null, task_id: null });
+  const run = db.createRun({ agent_id: "a", agent_name: "A", command_id: null, goal_id: "g1", task_id: "T1", instruction: "x", cwd: "/" });
+  expect(db.getRun(run.id)).toEqual(run);
 });
 
 describe("backup", () => {

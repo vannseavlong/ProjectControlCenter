@@ -1,4 +1,4 @@
-import type { AgentEvent, Approval, Decision, EndedStatus, Run, RunEventRecord, RunStatus } from "@pcc/protocol";
+import type { Account, AccountInfo, AgentEvent, Approval, Decision, EndedStatus, Goal, Run, RunEventRecord, RunStatus, Worktree } from "@pcc/protocol";
 
 /** How a portal message ended. Kept until the sheet has it. */
 export interface Outcome {
@@ -6,6 +6,15 @@ export interface Outcome {
   status: "pending" | "done" | "failed";
   /** Null leaves the sheet's `result` as it is. */
   result: string | null;
+}
+
+export type Usage = Pick<Run, "input_tokens" | "output_tokens" | "cost_usd">;
+
+/** The account an agent was given, and what its next conversation has to start with. Empty: nothing. */
+export interface Placement {
+  agent_id: string;
+  account_id: string;
+  handoff: string;
 }
 
 /** A process that may outlive a killed runtime. A pid alone may belong to another program by now. */
@@ -20,7 +29,8 @@ export interface ProcessRecord {
 export interface LocalDb {
   /** `running` unless told otherwise. */
   createRun(
-    run: Pick<Run, "agent_id" | "agent_name" | "command_id" | "instruction" | "cwd"> & { status?: "queued" | "running" },
+    run: Pick<Run, "agent_id" | "agent_name" | "command_id" | "instruction" | "cwd"> &
+      Partial<Pick<Run, "goal_id" | "task_id">> & { status?: "queued" | "running" },
   ): Run;
   getRun(id: string): Run | null;
   /** The newest run of a portal message. */
@@ -30,6 +40,7 @@ export interface LocalDb {
   setRunSession(id: string, sessionId: string): Run;
   /** Starts a queued run: from now on it is `running`, in `cwd`. */
   startRun(id: string, cwd: string): Run;
+  setRunAccount(id: string, accountId: string): Run;
   setRunStatus(id: string, status: "running" | "waiting"): Run;
   /**
    * Ends a run once: sets `ended_at`, cancels its pending approvals, forgets its process, and stores
@@ -37,7 +48,7 @@ export interface LocalDb {
    */
   endRun(
     id: string,
-    end: { status: EndedStatus; result: string },
+    end: { status: EndedStatus; result: string; usage?: Usage },
     outcome?: Outcome,
   ): { run: Run; cancelled: Approval[] } | null;
 
@@ -56,6 +67,36 @@ export interface LocalDb {
   getSession(agentId: string): string | null;
   /** An empty id means: start a new one. */
   saveSession(agentId: string, sessionId: string): void;
+  /** Starts a new conversation that has nothing to do with the one before. */
+  forgetSession(agentId: string): void;
+  /** Runs of the agent's conversation that have ended, oldest first, also from before it changed accounts. No goals. */
+  conversation(agentId: string, limit: number): Run[];
+  /** The same for a task of a goal, or for its manager. */
+  jobConversation(goalId: string, taskId: string | null, limit: number): Run[];
+  /** Null for a session from before there were accounts. */
+  accountOfSession(sessionId: string): string | null;
+
+  /** Oldest first. */
+  listAccounts(): Account[];
+  createAccount(account: Account): void;
+  /** Throws when an agent still has it. */
+  deleteAccount(id: string): void;
+  saveLimits(id: string, limits: Account["limits"]): void;
+  /** Runs that ended after `since`, by account. */
+  usageSince(since: string): Map<string, AccountInfo["week"]>;
+  getPlacement(agentId: string): Placement | null;
+  listPlacements(): Placement[];
+  savePlacement(placement: Placement): void;
+
+  getWorktree(agentId: string): Worktree | null;
+  createWorktree(worktree: Worktree): void;
+  deleteWorktree(agentId: string): void;
+
+  getGoal(id: string): Goal | null;
+  /** Adds it, or replaces the one with this id. */
+  saveGoal(goal: Goal): void;
+  /** Newest first. */
+  listGoals(): Goal[];
 
   /** Replaces an earlier outcome of the same command. */
   saveOutcome(outcome: Outcome): void;

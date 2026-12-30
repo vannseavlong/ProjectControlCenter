@@ -1,15 +1,20 @@
-import type { AgentInfo } from "@pcc/protocol";
+import type { AccountInfo, AgentInfo } from "@pcc/protocol";
 import { Button, cn, StatusDot } from "@pcc/ui";
 import { RefreshCw, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { AccountsPane } from "./components/AccountsPane";
 import { AgentCard } from "./components/AgentCard";
-import { AgentPane } from "./components/AgentPane";
+import { AgentPane, type AgentView } from "./components/AgentPane";
 import { Approvals } from "./components/Approvals";
+import { CommandBar } from "./components/CommandBar";
+import { GoalPane } from "./components/GoalPane";
+import { NewGoal } from "./components/NewGoal";
 import { PortalLink } from "./components/PortalLink";
 import { Sidebar } from "./components/Sidebar";
 import { StartRuntime } from "./components/StartRuntime";
-import { describeLimit, STATE_TONE, timeAgo } from "./lib/format";
-import { agentState, knownAgents, openApprovals, type Limit } from "./lib/state";
+import type { Place } from "./lib/commands";
+import { describeLimit, errorText, resetText, STATE_TONE, timeAgo } from "./lib/format";
+import { agentState, currentLimits, goalNeedsOwner, isOver, knownAgents, limitHolds, openApprovals } from "./lib/state";
 import { useRuntime, type Runtime } from "./lib/useRuntime";
 
 function useNow(): number {
@@ -28,17 +33,45 @@ export function App() {
   /** Agents opened as tabs, and the one in front. Null: the command center. */
   const [tabs, setTabs] = useState<string[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
-  /** Unsent messages by agent. */
+  /** The goal on screen, or "new" for the form. */
+  const [goalId, setGoalId] = useState<string | null>(null);
+  const [showAccounts, setShowAccounts] = useState(false);
+  /** Unsent messages by agent, goal, or "new". */
   const [texts, setTexts] = useState<Record<string, string>>({});
+
+  /** The tab in front, by agent. */
+  const [views, setViews] = useState<Record<string, AgentView>>({});
 
   const online = state.connection === "open";
   const agents = knownAgents(state);
+  const goal = state.goals.find(({ id }) => id === goalId);
   const current = agents.find(({ id }) => id === selected);
   const setText = (agentId: string) => (text: string) => setTexts((all) => ({ ...all, [agentId]: text }));
 
+  function openGoal(id: string) {
+    setShowAccounts(false);
+    setSelected(null);
+    setGoalId(id);
+  }
   function open(agentId: string | null) {
+    setShowAccounts(false);
+    setGoalId(null);
     setSelected(agentId);
     if (agentId) setTabs((ids) => (ids.includes(agentId) ? ids : [...ids, agentId]));
+  }
+  function openAccounts() {
+    setGoalId(null);
+    setSelected(null);
+    setShowAccounts(true);
+  }
+  function go(place: Place) {
+    if (place === "accounts") return openAccounts();
+    if (place === "center") return open(null);
+    if ("agent" in place) return open(place.agent);
+    if ("goal" in place) return openGoal(place.goal);
+    // What was typed there before stays.
+    if (place.newGoal) setTexts((all) => ({ ...all, new: [all.new?.trim(), place.newGoal].filter(Boolean).join("\n") }));
+    openGoal("new");
   }
   function close(agentId: string) {
     setTabs((ids) => ids.filter((id) => id !== agentId));
@@ -52,20 +85,30 @@ export function App() {
   if (state.connection === "connecting") return null; // Takes a moment only.
   // Before the first connection there is nothing to show. Later the last known state stays on screen.
   if (!online && (!state.status || !supported)) return <StartRuntime />;
-  if (!supported) return <TooOld />;
+  if (!supported) return <TooOld onStop={(state.status?.protocol ?? 0) >= 2 ? runtime.shutdown : null} />;
 
   return (
     <div className="starfield-backdrop grid h-full grid-cols-[15rem_minmax(0,1fr)_21rem] grid-rows-[auto_minmax(0,1fr)_auto]">
       <TopBar runtime={runtime} />
       <aside className="row-span-2 flex min-h-0 flex-col border-r border-border bg-sidebar/80">
-        <Sidebar agents={agents} state={state} selected={current?.id ?? null} onSelect={open} />
+        <Sidebar agents={agents} state={state} selected={current?.id ?? null} onSelect={open} goal={goalId} onGoal={openGoal} accounts={showAccounts} onAccounts={openAccounts} />
       </aside>
-      <main className="min-h-0 overflow-hidden">
+      <main className="flex min-h-0 flex-col">
+        <CommandBar runtime={runtime} context={{ agentId: current?.id ?? null, goalId: goal?.id ?? null }} now={now} onOpen={go} />
+        <div className="min-h-0 flex-1 overflow-hidden">
         {!online ? (
           <StartRuntime />
+        ) : showAccounts ? (
+          <AccountsPane accounts={state.accounts} agents={state.agents} call={runtime.call} now={now} />
+        ) : goalId === "new" ? (
+          <NewGoal agents={agents} text={texts.new ?? ""} onText={setText("new")} call={runtime.call} onCreated={openGoal} />
+        ) : goal ? (
+          <GoalPane key={goal.id} goal={goal} runtime={runtime} text={texts[goal.id] ?? ""} onText={setText(goal.id)} onAgent={open} now={now} />
         ) : current ? (
           <AgentPane
             key={current.id}
+            view={views[current.id] ?? "Conversation"}
+            onView={(view) => setViews((all) => ({ ...all, [current.id]: view }))}
             agent={current}
             runtime={runtime}
             text={texts[current.id] ?? ""}
@@ -108,6 +151,7 @@ export function App() {
             )}
           </div>
         )}
+        </div>
       </main>
       <aside className="row-span-2 flex min-h-0 flex-col border-l border-border bg-sidebar/80">
         <Approvals
@@ -115,17 +159,19 @@ export function App() {
           agentName={({ run_id, agent_id }) => state.runs[run_id]?.agent_name ?? agents.find(({ id }) => id === agent_id)?.name ?? "Unknown agent"}
           onAnswer={runtime.answer}
           onOpen={open}
+          goals={state.goals.filter(goalNeedsOwner)}
+          onGoal={openGoal}
           online={online}
           now={now}
         />
-        <UsageLimit limit={state.limit} now={now} />
+        <UsageLimits accounts={state.accounts} now={now} onOpen={openAccounts} />
       </aside>
       {tabs.length > 0 ? (<footer className="flex min-h-10 items-center gap-1 overflow-x-auto border-t border-border bg-sidebar/80 px-2" aria-label="Open agents">
         {tabs.map((id) => {
           const agent = agents.find((candidate) => candidate.id === id);
           return agent ? (
             <span key={id} className={cn("flex shrink-0 items-center rounded-md", id === selected && "bg-sidebar-accent")}>
-              <button type="button" className="flex items-center gap-2 py-1 pl-2.5 text-xs" onClick={() => setSelected(id)}>
+              <button type="button" className="flex items-center gap-2 py-1 pl-2.5 text-xs" onClick={() => open(id)}>
                 <StatusDot tone={STATE_TONE[agentState(state, agent)]} />
                 {agent.name}
               </button>
@@ -140,10 +186,11 @@ export function App() {
   );
 }
 
-function TopBar({ runtime: { state, refreshAgents, shutdown } }: { runtime: Runtime }) {
+function TopBar({ runtime: { state, refreshAgents, shutdown, call } }: { runtime: Runtime }) {
   const online = state.connection === "open";
   const [confirming, setConfirming] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [stopError, setStopError] = useState<string | null>(null);
   const runs = Object.values(state.runs);
   const count = (status: string) => runs.filter((run) => run.status === status).length;
 
@@ -156,7 +203,19 @@ function TopBar({ runtime: { state, refreshAgents, shutdown } }: { runtime: Runt
           {count("running")} of {state.status?.max_parallel} working, {count("waiting")} waiting for you, {count("queued")} queued
         </span>
       ) : null}
+      {stopError ? <span role="alert" className="truncate text-xs text-destructive">{stopError}</span> : null}
       <span className="ml-auto flex items-center gap-1">
+        <Button
+          variant="ghost"
+          className="h-8 text-xs text-destructive"
+          disabled={!online || (!runs.some((run) => !isOver(run)) && !state.goals.some(({ status }) => status === "planning" || status === "running"))}
+          onClick={() => {
+            setStopError(null);
+            call("stop_all", {}).catch((err: unknown) => setStopError(`Not stopped. ${errorText(err)}`));
+          }}
+        >
+          Stop all
+        </Button>
         <Button
           variant="ghost"
           className="h-8 px-2"
@@ -190,35 +249,55 @@ function TopBar({ runtime: { state, refreshAgents, shutdown } }: { runtime: Runt
   );
 }
 
-/** Only what the vendor reported during a run, with its age: nobody reports it in between. */
-function UsageLimit({ limit, now }: { limit: Limit | null; now: number }) {
-  const over = limit?.resets_at ? Date.parse(limit.resets_at) <= now : false;
+/** Only what the vendors reported during a run, with its age: nobody reports it in between. */
+function UsageLimits({ accounts, now, onOpen }: { accounts: AccountInfo[]; now: number; onOpen: () => void }) {
+  const known = accounts.flatMap((account) => currentLimits(account, now).map((limit) => ({ account, limit })));
   return (
-    <section aria-label="Usage limit" className="space-y-1 border-t border-border p-4 text-sm">
-      <h2 className="hud-label">Usage limit</h2>
-      {!limit || over ? (
-        <p className="text-muted-foreground">Not known until an agent works.</p>
-      ) : (
-        <>
-          <p className={limit.blocked ? "text-destructive" : undefined}>{describeLimit(limit)}</p>
+    <section aria-label="Usage limits" className="max-h-60 space-y-2 overflow-y-auto border-t border-border p-4 text-sm">
+      <h2 className="hud-label">Usage limits</h2>
+      {known.length === 0 ? <p className="text-muted-foreground">Not known until an agent works.</p> : null}
+      {known.map(({ account, limit }) => (
+        <div key={`${account.id} ${limit.window}`}>
+          <p className={limitHolds(limit, now) ? "text-destructive" : undefined}>
+            {accounts.length > 1 ? `${account.name}: ` : ""}
+            {describeLimit(limit)}
+          </p>
           <p className="text-xs text-muted-foreground">
             Reported {timeAgo(limit.at, now)}
-            {limit.resets_at ? `, resets ${new Date(limit.resets_at).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}` : ""}
+            {resetText(limit)}
           </p>
-        </>
-      )}
+        </div>
+      ))}
+      <Button variant="ghost" className="-ml-2 h-7 px-2 text-xs" onClick={onOpen}>
+        Manage accounts
+      </Button>
     </section>
   );
 }
 
-function TooOld() {
+/** `onStop` is null for a bridge from before the desktop app, which can't be stopped from here. */
+function TooOld({ onStop }: { onStop: (() => Promise<void>) | null }) {
+  const [stopping, setStopping] = useState(false);
   return (
     <div className="flex h-full items-center justify-center p-6">
       <div className="max-w-md space-y-3">
-        <h1 className="text-lg font-semibold">The running bridge is too old for this app</h1>
+        <h1 className="text-lg font-semibold">The running agent runtime is older than this app</h1>
         <p className="text-sm text-muted-foreground">
-          Stop the agent-bridge you started in a terminal. After that this app can start its own.
+          {onStop
+            ? "Stop it, then start the new one. Agents that work finish first, waiting ones end and keep their conversation."
+            : "Stop the agent-bridge you started in a terminal. After that this app can start its own."}
         </p>
+        {onStop ? (
+          <Button
+            disabled={stopping}
+            onClick={() => {
+              setStopping(true);
+              onStop().catch(() => setStopping(false));
+            }}
+          >
+            {stopping ? "Stopping when agents are done…" : "Stop the old one"}
+          </Button>
+        ) : null}
       </div>
     </div>
   );

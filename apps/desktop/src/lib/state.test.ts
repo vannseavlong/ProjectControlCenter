@@ -1,15 +1,22 @@
-import type { AgentInfo, Approval, Run, RunEvent, RunEventRecord, RuntimeStatus } from "@pcc/protocol";
+import type { AccountInfo, AgentInfo, Approval, Goal, Run, RunEvent, RunEventRecord, RuntimeStatus, Task } from "@pcc/protocol";
 import { describe, expect, it } from "vitest";
-import { agentState, byProject, CUT, knownAgents, initialState, openApprovals, reduce, runsOf, type State } from "./state";
+import { describeUsage } from "./format";
+import { agentState, currentLimits, limitHolds, byProject, currentRun, CUT, goalIsOpen, goalNeedsOwner, knownAgents, initialState, openApprovals, reduce, runsOf, taskColumns, type State } from "./state";
 
 const run = (id: string, status: Run["status"], fields: Partial<Run> = {}): Run => ({
   id,
   agent_id: "a1",
   agent_name: "Ada",
   command_id: null,
+  goal_id: null,
+  task_id: null,
   instruction: "Fix it",
   cwd: "/tmp",
   session_id: null,
+  account_id: null,
+  input_tokens: null,
+  output_tokens: null,
+  cost_usd: null,
   status,
   result: null,
   started_at: `2026-01-01T00:00:0${id.slice(1)}.000Z`,
@@ -24,7 +31,9 @@ const agent = (fields: Partial<AgentInfo> = {}): AgentInfo => ({
   brief: "",
   status: "active",
   full_access: false,
+  account_id: "claude",
   last_run: null,
+  worktree: null,
   ...fields,
 });
 const approval = (id: string, status: Approval["status"] = "pending"): Approval => ({
@@ -144,4 +153,55 @@ describe("agentState", () => {
 it("groups agents by project, unknown projects last", () => {
   const groups = byProject([agent({ project_name: null }), agent({ project_name: "Web" }), agent({ project_name: "App" }), agent({ project_name: "Web" })]);
   expect(groups.map(({ project, agents }) => [project, agents.length])).toEqual([["App", 1], ["Web", 2], [null, 1]]);
+});
+
+describe("goals", () => {
+  const goal = (id: string, status: Goal["status"]) => ({ id, status, tasks: [] }) as unknown as Goal;
+  const task = (id: string, ...depends_on: string[]) => ({ id, depends_on }) as Task;
+
+  it("replaces a known goal in place and puts a new one first", () => {
+    let state = reduce(initialState, { type: "goals", goals: [goal("g2", "running"), goal("g1", "running")] });
+    state = reduce(state, { type: "goal", goal: goal("g1", "review") });
+    state = reduce(state, { type: "goal", goal: goal("g3", "planning") });
+    expect(state.goals.map(({ id, status }) => `${id} ${status}`)).toEqual(["g3 planning", "g2 running", "g1 review"]);
+  });
+
+  it("knows what is open and what waits for the owner", () => {
+    expect((["planning", "proposed", "running", "paused", "review", "done", "cancelled"] as const).map((status) => [goalIsOpen(goal("g", status)), goalNeedsOwner(goal("g", status))])).toEqual([
+      [true, false], [true, true], [true, false], [true, true], [true, true], [false, false], [false, false],
+    ]);
+  });
+
+  it("puts each task in the column after everything it waits for", () => {
+    const columns = taskColumns([task("T1"), task("T2"), task("T3", "T1", "T2"), task("T4", "T1"), task("T5", "T3", "T1")]);
+    expect(columns.map((column) => column.map(({ id }) => id))).toEqual([["T1", "T2"], ["T3", "T4"], ["T5"]]);
+    expect(taskColumns([])).toEqual([]);
+  });
+
+  it("finds the run of a task, and the manager's own", () => {
+    const runs = [run("r1", "done", { goal_id: "g", task_id: "T1" }), run("r2", "waiting", { goal_id: "g", task_id: "T1" }), run("r3", "running", { goal_id: "g" })];
+    const state: State = { ...initialState, runs: Object.fromEntries(runs.map((item) => [item.id, item])) };
+    expect(currentRun(state, "g", "T1")?.id).toBe("r2");
+    expect(currentRun(state, "g", null)?.id).toBe("r3");
+    expect(currentRun(state, "g", "T2")).toBeUndefined();
+  });
+});
+
+it("gives agents without an account of their own the first one, and forgets limits that are over", () => {
+  const week = { runs: 0, unmeasured: 0, input_tokens: 0, output_tokens: 0, cost_usd: null };
+  const account = (id: string, agent_ids: string[], limits: AccountInfo["limits"] = []): AccountInfo => ({ id, provider: "claude", name: id, folder: null, limits, created_at: "", agent_ids, week });
+  const limit = (window: string, resets_at: string | null) => ({ window, blocked: true, used: 1, resets_at, at: "" });
+  const first = account("claude", [], [limit("old", "2026-01-01T00:00:00Z"), limit("new", "2026-01-03T00:00:00Z"), limit("open", null)]);
+  let state = reduce(initialState, { type: "agents", agents: [agent(), agent({ id: "a2" })] });
+  state = reduce(state, { type: "accounts", accounts: [first, account("work", ["a2"])] });
+  expect(state.agents?.map(({ account_id }) => account_id)).toEqual(["claude", "work"]);
+  const now = Date.parse("2026-01-02T00:00:00Z");
+  expect(currentLimits(first, now).map(({ window }) => window)).toEqual(["new", "open"]);
+  expect(first.limits.map((each) => limitHolds(each, now))).toEqual([false, true, true]);
+});
+
+it("never shows usage that was not reported as zero", () => {
+  const week = { runs: 3, unmeasured: 1, input_tokens: 1_200, output_tokens: 30, cost_usd: null };
+  expect(describeUsage(week).join("; ")).toMatch(/^3 runs; 1\.2K tokens read, 30 written; 1 of them gave no token count, so this is incomplete$/);
+  expect(describeUsage({ ...week, runs: 1, unmeasured: 1 })).toEqual(["1 run", "No token count was reported, so this is incomplete"]);
 });

@@ -1,6 +1,6 @@
 import type { AgentInfo } from "@pcc/protocol";
 import { cn, revealHidden, StatusDot } from "@pcc/ui";
-import { RUN_LABEL, STATE_LABEL, STATE_TONE, timeAgo } from "../lib/format";
+import { RUN_LABEL, STATE_LABEL, STATE_TONE, timeAgo, toolLabel } from "../lib/format";
 import { agentState, CUT, isOver, runsOf, type State } from "../lib/state";
 import { Composer } from "./Composer";
 
@@ -10,7 +10,7 @@ function latestActivity(state: State, runId: string): string | null {
   if (draft && draft !== CUT) return draft.length <= 200 ? draft : `…${draft.slice(-200).replace(/^\S*\s/, "")}`;
   const event = state.events[runId]?.findLast(({ event }) => event.type === "text" || event.type === "tool_use")?.event;
   if (event?.type === "text") return event.text.slice(0, 300);
-  if (event?.type === "tool_use") return `${event.tool} ${event.detail}`.slice(0, 300);
+  if (event?.type === "tool_use") return `${toolLabel(event.tool)} ${event.tool.startsWith("mcp__pcc__") ? "" : event.detail}`.slice(0, 300);
   return null;
 }
 
@@ -39,6 +39,7 @@ export function AgentCard({ agent, state, text, onText, onSend, onOpen, blocked,
         </span>
         <span className="block truncate text-xs text-muted-foreground">
           {agent.project_name ?? "Unknown project"}
+          {agent.worktree ? ", own copy" : ""}
           {agent.full_access ? ", full access" : ""}
         </span>
         {run ? (

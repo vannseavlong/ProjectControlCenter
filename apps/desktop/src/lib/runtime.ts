@@ -1,8 +1,9 @@
-import type { RunEventRecord, RuntimeMethod, RuntimeMethods } from "@pcc/protocol";
+import type { AccountInfo, Goal, RunEventRecord, RuntimeMethod, RuntimeMethods } from "@pcc/protocol";
 import type { Shell } from "./shell";
 
 const RETRY_MS = 2_000;
 const REQUEST_TIMEOUT_MS = 40_000; // The runtime itself gives the sheet 30 s.
+const GIT_TIMEOUT_MS = 15 * 60_000; // Git can be slow in a large project, and goes on anyway.
 
 interface Waiting {
   resolve: (result: never) => void;
@@ -15,6 +16,8 @@ export interface RuntimeListener {
   onOpen(): void;
   onLost(): void;
   onEvent(record: RunEventRecord): void;
+  onGoal(goal: Goal): void;
+  onAccounts(accounts: AccountInfo[]): void;
 }
 
 /** Speaks the protocol with the runtime and reconnects for as long as the window is open. */
@@ -51,7 +54,7 @@ export class RuntimeClient {
       const timer = setTimeout(() => {
         this.waiting.delete(id);
         reject(new Error("The agent runtime did not answer in time."));
-      }, REQUEST_TIMEOUT_MS);
+      }, /^(worktrees|goals|tasks)\./.test(method) ? GIT_TIMEOUT_MS : REQUEST_TIMEOUT_MS);
       this.waiting.set(id, { resolve, reject, timer });
       this.shell.sendLine(JSON.stringify({ id, method, params })).catch((err: unknown) => {
         this.waiting.delete(id);
@@ -95,8 +98,10 @@ export class RuntimeClient {
   private retry: ReturnType<typeof setTimeout> | undefined;
 
   private read(line: string): void {
-    const message = JSON.parse(line) as { event: RunEventRecord } | { id: number; result?: unknown; error?: string };
+    const message = JSON.parse(line) as { event: RunEventRecord } | { goal: Goal } | { accounts: AccountInfo[] } | { id: number; result?: unknown; error?: string };
     if ("event" in message) return this.listener.onEvent(message.event);
+    if ("goal" in message) return this.listener.onGoal(message.goal);
+    if ("accounts" in message) return this.listener.onAccounts(message.accounts);
     const waiting = this.waiting.get(message.id);
     if (!waiting) return;
     this.waiting.delete(message.id);

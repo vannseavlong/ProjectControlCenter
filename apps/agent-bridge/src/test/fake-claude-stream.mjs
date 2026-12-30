@@ -17,7 +17,13 @@ if (args.includes("--help")) {
   writeSync(1, process.env.FAKE_CLAUDE_HELP ?? "");
   process.exit(0);
 }
-log({ args });
+if (args[0] === "auth") {
+  log({ args, folder: process.env.CLAUDE_CONFIG_DIR, key: process.env.ANTHROPIC_API_KEY });
+  const loggedIn = !process.env.CLAUDE_CONFIG_DIR;
+  writeSync(1, JSON.stringify(loggedIn ? { loggedIn, email: "me@example.com", subscriptionType: "pro" } : { loggedIn, authMethod: "none" }));
+  process.exit(loggedIn ? 0 : 1);
+}
+log({ args, sheetToken: process.env.ADMIN_OAUTH_REFRESH_TOKEN });
 
 const print = (message) => writeSync(1, `${JSON.stringify(message)}\n`);
 const result = (extra = {}) =>
@@ -28,6 +34,7 @@ const result = (extra = {}) =>
     result: "All good.",
     terminal_reason: "completed",
     total_cost_usd: 0.01,
+    usage: { input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 100, output_tokens: 7 },
     permission_denials: denials,
     ...extra,
   });
@@ -50,6 +57,13 @@ if (after("--resume") === "gone") {
     startup_failure_reason: "resume_target_not_found",
   });
   process.exit(1);
+}
+
+/** One message to a server in the program that started this one. */
+function callServer(server_name, message) {
+  const request_id = `mcp-${message.id}`;
+  print({ type: "control_request", request_id, request: { subtype: "mcp_message", server_name, message: { jsonrpc: "2.0", ...message } } });
+  return new Promise((resolve) => waiting.set(request_id, (response) => resolve(response.mcp_response.result)));
 }
 
 /** Asks and waits for the answer. */
@@ -102,12 +116,23 @@ async function runTurn() {
   }
   if (prompt.includes("ASK")) {
     if (prompt.includes("SLOW")) await sleep(200);
-    const answers = prompt.includes("MCP")
+    const answers = prompt.includes("SANDBOX")
+      ? [
+          ask("r1", "Bash", { command: "git push", description: "Push", dangerouslyDisableSandbox: true }),
+          ask("r2", "SandboxNetworkAccess", { host: "a.test" }),
+        ]
+      : prompt.includes("MCP")
       ? [ask("r1", "mcp__web__open", { url: "https://a.test", description: "key=123" })]
       : [ask("r1", "Bash", { command: "git push", description: "Push" })];
     if (prompt.includes("TWO")) answers.push(ask("r2", "Write", { file_path: "/a", content: "é" }));
     if (prompt.includes("WITHDRAW")) print({ type: "control_cancel_request", request_id: "r1" });
     else return result({ result: (await Promise.all(answers)).join(" ") });
+  }
+  if (prompt.includes("TOOLS")) {
+    const call = (id, name, args) => callServer("pcc", { method: "tools/call", id, params: { name, arguments: args } });
+    const { tools } = await callServer("pcc", { method: "tools/list", id: 1 });
+    const answers = [await call(2, "add", { a: 1, b: 2 }), await call(3, "add", {}), await call(4, "nothing", {})];
+    return result({ result: JSON.stringify({ tools, answers: answers.map(({ content, isError }) => [content[0].text, isError]) }) });
   }
   if (prompt.includes("HANG")) return;
   if (prompt.includes("CRASH")) {
@@ -157,6 +182,7 @@ function printEvents() {
   const limit = (info) => print({ type: "rate_limit_event", rate_limit_info: info });
   limit({ status: "allowed", resetsAt: 1798517400, rateLimitType: "five_hour", unifiedWindows: windows });
   limit({ status: "rejected", rateLimitType: "new_window", unifiedWindows: windows });
+  limit({ status: "rejected", rateLimitType: "paid", overageStatus: "allowed", isUsingOverage: true });
 }
 
 if (process.env.FAKE_CLAUDE_CLOSED_STDIN) {
@@ -169,6 +195,9 @@ if (process.env.FAKE_CLAUDE_CLOSED_STDIN) {
     if (message.type === "user") {
       prompt = message.message.content;
       void runTurn();
+    } else if (message.request?.subtype === "initialize") {
+      const answer = () => print({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: {} } });
+      void callServer(message.request.sdkMcpServers[0], { method: "initialize", id: 0, params: { protocolVersion: "x" } }).then(answer);
     } else if (message.type === "control_request") {
       interrupt(message.request_id);
     } else if (message.response.subtype === "error") {

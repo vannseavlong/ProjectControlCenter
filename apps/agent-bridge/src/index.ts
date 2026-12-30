@@ -2,9 +2,12 @@ import { join } from "node:path";
 import { prepareDeviceTables } from "@pcc/db";
 import { openLocalDb, type LocalDb } from "@pcc/local-db";
 import { PROTOCOL_VERSION } from "@pcc/protocol";
+import { listChanges, showDiff } from "./changes";
 import { claudeProvider } from "./claude-provider";
+import { codexProvider } from "./codex-provider";
 import { config } from "./config";
 import { acquireDeviceLock, devicePlatform, loadDeviceId } from "./device";
+import { listFolder, readText } from "./files";
 import { importStateFiles } from "./import-state";
 import { recover } from "./leftover";
 import { localApiPath, startLocalApi, type LocalApi } from "./local-api";
@@ -121,8 +124,10 @@ async function main(): Promise<void> {
     db,
     presence,
     deviceId,
-    provider: claudeProvider,
+    providers: { claude: claudeProvider, codex: codexProvider },
     publish: (record) => api?.publish(record),
+    publishGoal: (goal) => api?.publishGoal(goal),
+    publishAccounts: (accounts) => api?.publishAccounts(accounts),
     onFree: interrupt,
   });
   const running = runtime;
@@ -144,6 +149,42 @@ async function main(): Promise<void> {
       "runs.events": ({ run_id, after_seq }) => db.listEvents(run_id, after_seq),
       "runs.stop": ({ run_id }) => running.stop(run_id),
       "approvals.answer": ({ approval_id, decision }) => running.answer(approval_id, decision),
+      "worktrees.create": ({ agent_id }) => running.createWorktree(agent_id),
+      "worktrees.remove": ({ agent_id }) => running.removeWorktree(agent_id),
+      "worktrees.commit": ({ agent_id, message }) => running.commitWorktree(agent_id, message),
+      "worktrees.merge": ({ agent_id, base }) => running.mergeWorktree(agent_id, base),
+      "goals.list": () => running.goals.list(),
+      "goals.create": ({ manager_id, text }) => running.goals.create(manager_id, text),
+      "goals.start": ({ goal_id, plan }) => running.goals.start(goal_id, plan),
+      "goals.drop": ({ goal_id, plan }) => running.goals.drop(goal_id, plan),
+      "goals.message": ({ goal_id, text }) => running.goals.message(goal_id, text),
+      "goals.pause": ({ goal_id }) => running.goals.pause(goal_id),
+      "goals.resume": ({ goal_id }) => running.goals.resume(goal_id),
+      "goals.cancel": ({ goal_id }) => running.goals.cancel(goal_id),
+      "goals.update": ({ goal_id }) => running.goals.update(goal_id),
+      "goals.merge": ({ goal_id, base }) => running.goals.merge(goal_id, base),
+      "goals.changes": ({ goal_id, task_id }) => running.goals.changes(goal_id, task_id),
+      "goals.diff": ({ goal_id, task_id, path }) => running.goals.diff(goal_id, task_id, path),
+      "tasks.retry": ({ goal_id, task_id }) => running.goals.retry(goal_id, task_id),
+      "tasks.accept": ({ goal_id, task_id }) => running.goals.accept(goal_id, task_id),
+      stop_all: () => running.stopAll(),
+      "accounts.list": () => running.accounts.list(),
+      "accounts.add": ({ provider, name }) => running.accounts.add(provider, name),
+      "accounts.check": ({ account_id }) => running.accounts.check(account_id),
+      "accounts.remove": ({ account_id }) => running.removeAccount(account_id),
+      "accounts.unblock": ({ account_id }) => running.unblockAccount(account_id),
+      "agents.handoff": ({ agent_id }) => running.handoff(agent_id),
+      "agents.use_account": ({ agent_id, account_id, handoff, last_run_id }) => running.useAccount(agent_id, account_id, handoff, last_run_id),
+      "changes.list": async ({ agent_id }) => {
+        const { cwd, worktree } = await running.workspace(agent_id);
+        return listChanges(cwd, worktree);
+      },
+      "changes.diff": async ({ agent_id, path }) => {
+        const { cwd, worktree } = await running.workspace(agent_id);
+        return showDiff(cwd, worktree, path);
+      },
+      "files.list": async ({ agent_id, path }) => listFolder((await running.workspace(agent_id)).cwd, path),
+      "files.read": async ({ agent_id, path }) => readText((await running.workspace(agent_id)).cwd, path),
       shutdown: () => {
         // After the answer is on its way.
         setImmediate(() => {

@@ -1,4 +1,4 @@
-import type { AgentInfo, Approval, Run, RunEventRecord, RuntimeStatus } from "@pcc/protocol";
+import type { AccountInfo, AccountLimit, AgentInfo, Approval, Goal, Run, RunEventRecord, RuntimeStatus, Task, Worktree } from "@pcc/protocol";
 
 /** Everything the window shows. Changed only through `reduce`. */
 export interface State {
@@ -11,14 +11,17 @@ export interface State {
   /** Known runs by id. */
   runs: Record<string, Run>;
   approvals: Record<string, Approval>;
+  /** Newest first. */
+  goals: Goal[];
+  /** False until they were read over this connection: an empty list then means nothing. */
+  goalsRead: boolean;
+  /** Oldest first. Empty until read. */
+  accounts: AccountInfo[];
   /** Stored events by run, oldest first. */
   events: Record<string, RunEventRecord[]>;
   /** Text being written, by run. Starts with `CUT` when its beginning was missed. The stored event with the whole text replaces it. */
   drafts: Record<string, string>;
-  limit: Limit | null;
 }
-
-export type Limit = Extract<RunEventRecord["event"], { type: "limit" }> & { at: string };
 
 export const CUT = "…";
 
@@ -29,9 +32,11 @@ export const initialState: State = {
   agentsError: null,
   runs: {},
   approvals: {},
+  goals: [],
+  goalsRead: false,
+  accounts: [],
   events: {},
   drafts: {},
-  limit: null,
 };
 
 export type Action =
@@ -39,6 +44,10 @@ export type Action =
   | { type: "status"; status: RuntimeStatus }
   | { type: "agents"; agents: AgentInfo[] }
   | { type: "agents_failed"; error: string }
+  | { type: "worktree"; agentId: string; worktree: Worktree | null }
+  | { type: "goals"; goals: Goal[] }
+  | { type: "goal"; goal: Goal }
+  | { type: "accounts"; accounts: AccountInfo[] }
   | { type: "history"; runs: Run[] }
   | { type: "events"; runId: string; events: RunEventRecord[] }
   | { type: "event"; record: RunEventRecord };
@@ -70,7 +79,7 @@ function without<T>(record: Record<string, T>, key: string): Record<string, T> {
 export function reduce(state: State, action: Action): State {
   switch (action.type) {
     case "lost":
-      return { ...state, connection: "lost", drafts: {} };
+      return { ...state, connection: "lost", drafts: {}, goalsRead: false };
     case "status": {
       const { active, queued, approvals } = action.status;
       const current = new Set([...active, ...queued].map(({ id }) => id));
@@ -96,6 +105,23 @@ export function reduce(state: State, action: Action): State {
       };
     case "agents_failed":
       return { ...state, agentsError: action.error };
+    case "worktree":
+      return {
+        ...state,
+        agents: state.agents?.map((agent) => (agent.id === action.agentId ? { ...agent, worktree: action.worktree } : agent)) ?? null,
+      };
+    case "goals":
+      return { ...state, goals: action.goals, goalsRead: true };
+    case "goal": {
+      const { goal } = action;
+      const isKnown = state.goals.some(({ id }) => id === goal.id);
+      return { ...state, goals: isKnown ? state.goals.map((known) => (known.id === goal.id ? goal : known)) : [goal, ...state.goals] };
+    }
+    case "accounts": {
+      const { accounts } = action;
+      const accountOf = (agentId: string) => (accounts.find(({ agent_ids }) => agent_ids.includes(agentId)) ?? accounts[0])?.id ?? "";
+      return { ...state, accounts, agents: state.agents?.map((agent) => ({ ...agent, account_id: accountOf(agent.id) })) ?? null };
+    }
     case "history":
       return { ...state, runs: mergeRuns(state.runs, action.runs) };
     case "events":
@@ -125,7 +151,6 @@ function applyEvent(state: State, record: RunEventRecord): State {
       return { ...state, drafts: { ...state.drafts, [runId]: (state.drafts[runId] ?? "") + event.text } };
     default: {
       const next = { ...state, events: { ...state.events, [runId]: mergeEvents(state.events[runId], [record]) } };
-      if (event.type === "limit") next.limit = { ...event, at: record.at };
       if (event.type !== "limit") next.drafts = without(state.drafts, runId); // What was being written is complete now.
       return next;
     }
@@ -155,7 +180,9 @@ export function knownAgents(state: State): AgentInfo[] {
       brief: "",
       status: "active",
       full_access: false,
+      account_id: "",
       last_run: null,
+      worktree: null,
     });
   }
   return [...agents.values()];
@@ -179,6 +206,46 @@ export function agentState(state: State, agent: AgentInfo): AgentState {
   const last = runs.at(-1);
   return last?.status === "failed" || last?.status === "interrupted" ? "problem" : "ready";
 }
+
+const NEEDS_OWNER = new Set<Goal["status"]>(["proposed", "paused", "review"]);
+export const goalIsOpen = ({ status }: Goal): boolean => status !== "done" && status !== "cancelled";
+export const goalNeedsOwner = ({ status }: Goal): boolean => NEEDS_OWNER.has(status);
+
+/** The run that works on a task right now, or on the goal itself without `taskId`. */
+export const currentRun = (state: State, goalId: string, taskId: string | null): Run | undefined =>
+  Object.values(state.runs).find((run) => run.goal_id === goalId && run.task_id === taskId && !isOver(run));
+
+/** Tasks by how much has to be done before them. What is in one column can run at the same time. */
+export function taskColumns(tasks: Task[]): Task[][] {
+  const depth = new Map<string, number>();
+  const depthOf = (task: Task): number => {
+    const known = depth.get(task.id);
+    if (known !== undefined) return known;
+    depth.set(task.id, 0); // The runtime refuses circles. If there is one, this ends anyway.
+    const before = tasks.filter(({ id }) => task.depends_on.includes(id));
+    const value = before.length === 0 ? 0 : Math.max(...before.map(depthOf)) + 1;
+    depth.set(task.id, value);
+    return value;
+  };
+  const columns: Task[][] = [];
+  for (const task of tasks) (columns[depthOf(task)] ??= []).push(task);
+  return columns;
+}
+
+/** What is still true: a window that was reset says nothing any more. */
+export const currentLimits = ({ limits }: AccountInfo, now: number): AccountLimit[] =>
+  limits.filter(({ resets_at }) => resets_at === null || Date.parse(resets_at) > now);
+
+export const limitHolds = ({ blocked, resets_at }: AccountLimit, now: number): boolean =>
+  blocked && (resets_at === null || Date.parse(resets_at) > now);
+
+/** The reached limit that ends last, because the agents wait for all of them. */
+export const reachedLimit = ({ limits }: AccountInfo, now: number): AccountLimit | undefined => {
+  const ends = ({ resets_at }: AccountLimit) => (resets_at === null ? Infinity : Date.parse(resets_at));
+  return limits.filter((limit) => limitHolds(limit, now)).sort((a, b) => (ends(a) < ends(b) ? 1 : -1))[0];
+};
+
+export const agentsOf = (accountId: string, agents: AgentInfo[]): AgentInfo[] => agents.filter(({ account_id }) => account_id === accountId);
 
 /** Agents by project. Agents whose project is unknown come last. */
 export function byProject(agents: AgentInfo[]): { project: string | null; agents: AgentInfo[] }[] {

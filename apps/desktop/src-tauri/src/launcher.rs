@@ -1,6 +1,7 @@
 //! Starts the bundled runtime as a program of its own: it goes on when this app quits.
 
 use crate::paths::{env_file, log_file, state_dir};
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -68,10 +69,8 @@ pub async fn start_runtime(app: AppHandle) -> Result<(), String> {
         .stderr(errors);
     // Set when this app was started by an agent or from its terminal. The runtime's own agents would take
     // themselves for a part of that session. What the owner sets on purpose comes back with the login shell.
-    for (name, _) in std::env::vars_os() {
-        if name.to_str().is_some_and(|name| name == "CLAUDECODE" || name.starts_with("CLAUDE_CODE_")) {
-            command.env_remove(name);
-        }
+    for name in agent_variables() {
+        command.env_remove(name);
     }
     // SAFETY: setsid is async-signal-safe and touches no memory of this process.
     unsafe {
@@ -82,8 +81,15 @@ pub async fn start_runtime(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// The variables Claude Code gives to the programs it starts.
+pub fn agent_variables() -> impl Iterator<Item = OsString> {
+    std::env::vars_os()
+        .map(|(name, _)| name)
+        .filter(|name| name.to_str().is_some_and(|name| name == "CLAUDECODE" || name.starts_with("CLAUDE_CODE_")))
+}
+
 /// zsh and bash take the options above, others may not.
-fn login_shell() -> String {
+pub fn login_shell() -> String {
     std::env::var("SHELL").ok().filter(|shell| shell.ends_with("/zsh") || shell.ends_with("/bash")).unwrap_or("/bin/zsh".into())
 }
 

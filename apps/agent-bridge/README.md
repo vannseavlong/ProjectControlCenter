@@ -22,7 +22,12 @@ computers instead, one per computer.
 6. **Stop.** On `SIGINT` or `SIGTERM` working agents finish first, and waiting ones are ended with their conversation
    kept. A second signal ends everything.
 
-Two agents never work in the same folder, or in a folder inside the other's. The second message waits.
+Two agents never work in the same folder, or in a folder inside the other's. The second message waits. An agent with its
+own copy of the project (a Git worktree in `~/.pcc/worktrees`, made in the [desktop app](../desktop/README.md)) works
+there instead, so it can run next to the others. Which agent has one is known only on this computer.
+
+The bridge runs Git in folders that agents can edit, so it starts nothing from them: `src/git.ts` turns off hooks, file
+monitors and external diff programs, and does not trust the `.git` file of a copy.
 
 ## Watching live
 
@@ -79,10 +84,15 @@ don't share env across sibling packages — see the root `CLAUDE.md`'s Data laye
 | `AGENT_BRIDGE_POLL_INTERVAL_MS` | no | Default `10000` (10s) |
 | `AGENT_BRIDGE_MAX_PARALLEL` | no | Default `3` agents at once |
 | `AGENT_BRIDGE_COMMAND_TIMEOUT_MS` | no | Default `600000` (10 min) — see "Known limitations" |
+| `AGENT_BRIDGE_MAX_GOAL_TASKS` | no | Default `12` tasks in one goal |
+| `AGENT_BRIDGE_TASK_TIMEOUT_MS` | no | Default `1800000` (30 min) for one run of a goal's task |
+| `AGENT_BRIDGE_TASK_BUDGET_USD` | no | Default `10` for one run in a goal, counted by Claude at list prices. Codex has no such limit |
 | `AGENT_BRIDGE_APPROVAL_WAIT_MS` | no | Default `43200000` (12 h) |
 | `AGENT_BRIDGE_MAX_RESULT_LENGTH` | no | Default `40000` — see "Known limitations" |
 | `AGENT_BRIDGE_DEVICE_NAME` | no | Name shown in the portal. Default: the computer's host name |
+| `AGENT_BRIDGE_SANDBOX` | no | `off` runs agents' commands without the sandbox, see "What an agent may do" |
 | `AGENT_BRIDGE_STATE_DIR` | no | Default `~/.pcc` |
+| `AGENT_BRIDGE_CODEX_BIN` | no | Default `codex`. Needed only for agents on a Codex account |
 | `AGENT_BRIDGE_CLAUDE_BIN` | no | Default `claude` — override only if the CLI isn't on `PATH` under that name |
 
 None of the Sheets credential vars are re-validated in `src/config.ts` itself — `packages/db`'s `buildAdapter()`
@@ -150,17 +160,39 @@ Note this still doesn't cover the machine being asleep or powered off — see "K
 
 ## What an agent may do
 
-By default an agent can read and edit files in its folder and run what the project's or your own Claude settings already
-allow. For anything else it stops and asks, and the portal shows "Waiting for your answer" with the whole command.
-**Allow once** covers that one action. To let a project's agents run its tests without asking, add them to that
-project's `.claude/settings.json` permissions.
+By default an agent can edit files in its folder, and its commands run in Claude's sandbox, most without a question: they
+write only in its folder and temporary folders, and reach no network. In its own copy it can also commit. It asks for:
 
+- **Bash outside the sandbox**: a command that has to write elsewhere or needs more of the computer. It always asks, also
+  when your own Claude settings allow that command. `npm` and `pnpm install` end up here, because they write to a shared cache.
+- **Network access**: one server. The answer counts for the rest of that message. Some programs, such as macOS's `curl`,
+  still can't check certificates in the sandbox and have to run outside.
+- **Bash**: a command in the sandbox that Claude Code can't judge beforehand, such as a shell loop or some inline scripts.
+- Everything else that Claude Code asks about, such as editing files elsewhere.
+
+The portal shows "Waiting for your answer" with the whole command. **Allow once** covers that one action.
+
+- The bridge's credentials are not passed on to agents, and its files in `~/.pcc` are closed to them.
+- The sandbox is not a wall. Commands can read most other files of your account, and can change branches of the
+  project's repository. Claude's sandbox covers commands only, not hooks and MCP servers.
+- Where the sandbox can't start (Windows without WSL, Linux without `bubblewrap`), every command asks.
+- `AGENT_BRIDGE_SANDBOX=off` in the bridge's `.env` turns it off. Claude's own settings then decide what asks.
 - A question too long to show in full in the portal can only be allowed on the computer itself, with `watch`.
 - After 12 hours without an answer the run is ended and its conversation kept.
 - Waiting does not count towards the 10 minutes, and does not take up one of the three places. An answered agent goes on
   at once, so for a moment more than three can work.
 
-**Full access** in the agent's settings turns all of that off (`bypassPermissions`). Use it only for a folder and
+**Codex** agents have the same limits, enforced by Codex's own sandbox, which `AGENT_BRIDGE_SANDBOX` does not turn off. Differences:
+
+- Codex keeps `.git` closed to commands, so a commit by the agent asks. **Commit all** in the app doesn't need it.
+- **No network, also after your yes.** An allowed command can reach more files, but not the network, so `git push` or
+  `npm install` by a Codex agent fails. Run it yourself in the **Terminal** tab.
+- The project's own `.codex` folder is not used: its settings, MCP servers and rules could get around these limits.
+- Questions always come to you. Codex would send them to an automatic reviewer by default, so the bridge checks what Codex
+  says it applied and doesn't start the agent otherwise.
+- Needs Codex 0.180.0 or newer (`npm install -g @openai/codex`).
+
+**Full access** in the agent's settings turns all of that off (`bypassPermissions`), also the sandbox. Use it only for a folder and
 computer where any command is acceptable.
 
 `claude -p` also runs the hooks and MCP servers of the project folder without asking, so only point agents at

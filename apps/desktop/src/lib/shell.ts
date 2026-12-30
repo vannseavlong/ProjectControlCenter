@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 /** What the Rust side offers. See src-tauri/src. */
 export interface RuntimeInfo {
@@ -18,6 +18,28 @@ export interface Shell {
   runtimeInfo(): Promise<RuntimeInfo>;
   startRuntime(): Promise<void>;
   openUrl(url: string): Promise<void>;
+  /** macOS turns speech into text, on this computer only. */
+  speech: {
+    /** Turns the microphone on. `session` is higher than any before, also before the window was reloaded. Its events carry it. */
+    start(session: number, names: string[]): Promise<void>;
+    stop(session: number): Promise<void>;
+    /** Also holds when it arrives before the start. */
+    cancel(session: number): Promise<void>;
+    /** Everything that was said so far, each time. */
+    onText(handler: (session: number, text: string) => void): Promise<UnlistenFn>;
+    onEnded(handler: (session: number, text: string, error: string | null) => void): Promise<UnlistenFn>;
+  };
+  /** The owner's own shell. Output comes as base64, because a character can be cut in two. */
+  terminal: {
+    open(id: string, folder: string, rows: number, cols: number): Promise<void>;
+    write(id: string, data: string): Promise<void>;
+    /** Reports drawn bytes. Without it the output stops after a while. */
+    shown(id: string, count: number): Promise<void>;
+    resize(id: string, rows: number, cols: number): Promise<void>;
+    close(id: string): Promise<void>;
+    onOutput(handler: (id: string, data: string) => void): Promise<unknown>;
+    onEnded(handler: (id: string) => void): Promise<unknown>;
+  };
 }
 
 export const shell: Shell = {
@@ -29,4 +51,21 @@ export const shell: Shell = {
   runtimeInfo: () => invoke("runtime_info"),
   startRuntime: () => invoke("start_runtime"),
   openUrl: (url) => invoke("open_url", { url }),
+  speech: {
+    start: (session, names) => invoke("speech_start", { session, names }),
+    stop: (session) => invoke("speech_stop", { session }),
+    cancel: (session) => invoke("speech_cancel", { session }),
+    onText: (handler) => listen<{ session: number; text: string }>("speech-text", ({ payload }) => handler(payload.session, payload.text)),
+    onEnded: (handler) =>
+      listen<{ session: number; text: string; error: string | null }>("speech-ended", ({ payload }) => handler(payload.session, payload.text, payload.error)),
+  },
+  terminal: {
+    open: (id, folder, rows, cols) => invoke("terminal_open", { id, folder, rows, cols }),
+    write: (id, data) => invoke("terminal_write", { id, data }),
+    shown: (id, count) => invoke("terminal_shown", { id, count }),
+    resize: (id, rows, cols) => invoke("terminal_resize", { id, rows, cols }),
+    close: (id) => invoke("terminal_close", { id }),
+    onOutput: (handler) => listen<{ id: string; data: string }>("terminal-output", ({ payload }) => handler(payload.id, payload.data)),
+    onEnded: (handler) => listen<string>("terminal-ended", ({ payload }) => handler(payload)),
+  },
 };

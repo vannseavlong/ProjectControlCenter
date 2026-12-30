@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { commandQueueTable, prepareDeviceTables } from "@pcc/db";
+import { agentsTable, commandQueueTable, prepareDeviceTables } from "@pcc/db";
 import { createFakeSheet } from "@pcc/db/testing";
 import { openLocalDb, type LocalDb } from "@pcc/local-db";
 import type { Decision, RunEventRecord } from "@pcc/protocol";
@@ -15,6 +15,7 @@ import { Presence } from "./presence";
 import type { Provider, TurnOptions, TurnResult } from "./provider";
 import { claimNextPending } from "./queue";
 import { Runtime } from "./runtime";
+import { NO_USAGE } from "./turn-process";
 import { sheetCall } from "./sheet-call";
 
 const { tabs, calls, install } = createFakeSheet();
@@ -55,8 +56,11 @@ interface FakeTurn {
 }
 let turns: FakeTurn[];
 const provider: Provider = {
-  id: "fake",
+  id: "claude",
   verify: async () => {},
+  signInCommand: (folder) => `sign in ${folder}`,
+  whoIsSignedIn: async () => ({ signed_in: true, detail: "max" }),
+  signOut: async () => {},
   startTurn(options) {
     let resolve!: (result: TurnResult) => void;
     const done = new Promise<TurnResult>((r) => (resolve = r));
@@ -64,7 +68,7 @@ const provider: Provider = {
       options,
       answers: [],
       stopped: false,
-      end: (result) => resolve({ outcome: "done", text: "All good.", denied: [], exitCode: 0, costUsd: null, ...result }),
+      end: (result) => resolve({ outcome: "done", text: "All good.", denied: [], exitCode: 0, usage: NO_USAGE, ...result }),
     };
     turns.push(turn);
     options.onSession(options.resumeSessionId ?? `session-${turns.length}`);
@@ -107,7 +111,7 @@ beforeEach(async () => {
   events = [];
   db = openLocalDb(join(config.stateDir, "pcc.db"));
   presence = new Presence({ device_id: "mac", name: "mac", platform: "darwin" });
-  runtime = new Runtime({ db, provider, presence, deviceId: "mac", publish: (e) => events.push(e), onFree: () => {} });
+  runtime = new Runtime({ db, providers: { claude: provider, codex: provider }, presence, deviceId: "mac", publish: (e) => events.push(e), publishGoal: () => {}, publishAccounts: () => {}, onFree: () => {} });
 });
 afterEach(async () => {
   runtime.kill();
@@ -312,7 +316,7 @@ it.each(["in_progress", "pending"])("sends a result again that a late request un
   await poll();
   expect(cell("command_queue", "c1", "result")).toBe("All good.");
   setStatus("c1", status);
-  runtime = new Runtime({ db, provider, presence, deviceId: "mac", publish: () => {}, onFree: () => {} });
+  runtime = new Runtime({ db, providers: { claude: provider, codex: provider }, presence, deviceId: "mac", publish: () => {}, publishGoal: () => {}, publishAccounts: () => {}, onFree: () => {} });
   await poll();
   await poll();
   expect(cell("command_queue", "c1", "status")).toBe("done");
@@ -421,6 +425,71 @@ it("puts a command back when its agent moved between claim and start", async () 
     return count;
   });
   await poll();
+  expect(turns).toEqual([]);
+  expect(cell("command_queue", "c1", "status")).toBe("pending");
+});
+
+/** Two agents in one project, and work in a2's own copy that can be merged. */
+async function projectWithCopy() {
+  const shop = folder("shop");
+  const git = (cwd: string, ...args: string[]) => spawnSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.com", ...args], { cwd });
+  git(shop, "init", "-q", "-b", "main");
+  for (const path of ["web", "api"]) {
+    mkdirSync(join(shop, path));
+    writeFileSync(join(shop, path, "x"), "x");
+  }
+  git(shop, "add", "-A");
+  git(shop, "commit", "-qm", "x");
+  addAgent("a1", { path: join(shop, "api") });
+  addAgent("a2", { path: join(shop, "web") });
+  const copy = await runtime.createWorktree("a2");
+  git(copy.path, "commit", "-q", "--allow-empty", "-m", "y");
+  return copy;
+}
+
+/** Runs `job` after a command was claimed and before its agent starts. */
+function afterClaim(job: () => void) {
+  const update = Object.getPrototypeOf(commandQueueTable()).update;
+  vi.spyOn(Object.getPrototypeOf(commandQueueTable()), "update").mockImplementationOnce(async function (this: unknown, ...args) {
+    const count = await update.apply(this, args);
+    job();
+    return count;
+  });
+}
+
+it("starts nobody in a project that is being merged, waits for the merge when stopping, and takes no new one", async () => {
+  await projectWithCopy();
+  addCommand("c1", "a1");
+  let merge: Promise<true> | undefined;
+  afterClaim(() => (merge = runtime.mergeWorktree("a2", "main")));
+  await runtime.poll();
+  expect(runtime.busy).toBe(true);
+  runtime.close();
+  await expect(runtime.commitWorktree("a2", "x")).rejects.toThrow(/stopping/);
+  let merged = false;
+  void merge!.then(() => (merged = true));
+  await runtime.idle();
+  expect(merged).toBe(true);
+  expect(turns).toEqual([]);
+  expect(cell("command_queue", "c1", "status")).toBe("pending");
+});
+
+it("does not merge into a project while an agent works in another part of it", async () => {
+  await projectWithCopy();
+  await runtime.send("a1", "x");
+  await poll();
+  await expect(runtime.mergeWorktree("a2", "main")).rejects.toThrow(/Another agent works/);
+});
+
+it("puts a command back when the agent's copy went away between claim and start", async () => {
+  await projectWithCopy();
+  addCommand("c1", "a2");
+  const read = vi.spyOn(Object.getPrototypeOf(agentsTable()), "findOne").mockImplementationOnce(async () => {
+    db.deleteWorktree("a2");
+    return (await agentsTable().findMany()).find(({ _id }) => _id === "a2") ?? null;
+  });
+  await poll();
+  read.mockRestore();
   expect(turns).toEqual([]);
   expect(cell("command_queue", "c1", "status")).toBe("pending");
 });
@@ -631,4 +700,32 @@ it("keeps the computer's id and allows one bridge at a time", async () => {
   const again = await acquireDeviceLock(config.stateDir, id);
   expect(again).not.toBeNull();
   again!.close();
+});
+
+it("lets two agents with their own copies work on one project at the same time", async () => {
+  const shop = folder("shop");
+  for (const args of [["init", "-q", "-b", "main"], ["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x"]]) {
+    spawnSync("git", args, { cwd: shop });
+  }
+  addAgent("a1", { path: shop });
+  addAgent("a2", { path: shop });
+  await runtime.send("a1", "x");
+  await runtime.send("a2", "x");
+  await poll();
+  expect(turns).toHaveLength(1);
+  await expect(runtime.createWorktree("a1")).rejects.toThrow(/while this agent works/);
+
+  const copy = await runtime.createWorktree("a2");
+  await poll();
+  expect(turns.map(({ options }) => options.cwd)).toEqual([shop, copy.cwd]);
+  expect((await runtime.agents()).map(({ worktree }) => worktree?.branch)).toEqual([undefined, "agent/a2"]);
+  await end(turns[1]!);
+  await expect(runtime.mergeWorktree("a2", "main")).rejects.toThrow(/Another agent works in the same project/);
+
+  // Deleted by hand: the agent must not work in the project folder instead.
+  rmSync(copy.path, { recursive: true });
+  const lost = await runtime.send("a2", "x");
+  await poll();
+  expect(db.getRun(lost.id)).toMatchObject({ status: "failed", result: expect.stringMatching(/no longer exists/) });
+  expect(await runtime.removeWorktree("a2")).toEqual({ kept_branches: [] });
 });
