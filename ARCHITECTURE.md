@@ -199,7 +199,10 @@ backend does not call it either.
 | Several computers, agent status, parallel agents | Built 2026-12-29. Not yet run against the production sheet | `apps/agent-bridge`, `lib/devices.ts`, `api/devices` |
 | Allow, deny or stop an agent from the portal | Built 2026-12-29. Not yet run against the production sheet | `api/run-signals`, `apps/agent-bridge/src/runtime.ts` |
 | Live agent output | On the computer only: in the desktop app, or `pnpm --filter @pcc/agent-bridge watch` | `packages/protocol`, `packages/local-db` |
-| Desktop app: conversations, approvals, menu bar, notifications | Built 2026-12-30, macOS only. Not yet run against the production sheet | `apps/desktop` |
+| Desktop app: conversations, approvals, menu bar, notifications | Built 2026-12-30, macOS only. Used with the production sheet | `apps/desktop` |
+| Own copy of a project per agent: changes, commit, merge | Built 2026-12-30, desktop app only | `apps/agent-bridge/src/worktrees.ts`, `changes.ts` |
+| File viewer and terminal in the desktop app | Built 2026-12-30 | `apps/agent-bridge/src/files.ts`, `apps/desktop/src-tauri/src/terminal.rs` |
+| Sandbox for agents' commands | Built 2026-12-30, not for full access | `apps/agent-bridge/src/sandbox.ts` |
 | Remote terminal | Not built, design only | `Tasks/agent-bridge.md` §7 |
 | Render and Vercel tokens typed in Settings | Saved but never read. The code uses environment variables | `lib/env.ts` |
 | Alerts | Not built | |

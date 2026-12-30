@@ -20,7 +20,7 @@ Live output existed only in a terminal, and every message to an agent took a det
 - [x] Portal's approval card checked again in a browser at 360 px
 - [x] Reviewed by an agent that did not write the code. 14 findings, all fixed except parts of two: text being written is
   still drawn once per piece, and agents still inherit the bridge's environment. The fixes have not had a second review
-- [ ] Owner checked by eye: the window, menu bar and notifications
+- [x] Owner checked by eye: the window, menu bar and notifications (2026-12-30)
 - [ ] Owner used it for a day's work without the web console, on both laptops with the production sheet
 
 ## Rollout

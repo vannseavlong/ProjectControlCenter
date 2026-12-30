@@ -17,7 +17,7 @@ if (args.includes("--help")) {
   writeSync(1, process.env.FAKE_CLAUDE_HELP ?? "");
   process.exit(0);
 }
-log({ args });
+log({ args, sheetToken: process.env.ADMIN_OAUTH_REFRESH_TOKEN });
 
 const print = (message) => writeSync(1, `${JSON.stringify(message)}\n`);
 const result = (extra = {}) =>
@@ -102,7 +102,12 @@ async function runTurn() {
   }
   if (prompt.includes("ASK")) {
     if (prompt.includes("SLOW")) await sleep(200);
-    const answers = prompt.includes("MCP")
+    const answers = prompt.includes("SANDBOX")
+      ? [
+          ask("r1", "Bash", { command: "git push", description: "Push", dangerouslyDisableSandbox: true }),
+          ask("r2", "SandboxNetworkAccess", { host: "a.test" }),
+        ]
+      : prompt.includes("MCP")
       ? [ask("r1", "mcp__web__open", { url: "https://a.test", description: "key=123" })]
       : [ask("r1", "Bash", { command: "git push", description: "Push" })];
     if (prompt.includes("TWO")) answers.push(ask("r2", "Write", { file_path: "/a", content: "é" }));

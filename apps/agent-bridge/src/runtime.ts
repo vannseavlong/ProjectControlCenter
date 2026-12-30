@@ -1,7 +1,8 @@
-import { isAbsolute } from "node:path";
+import { existsSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { agentsTable, dropPendingReads, prefetchTabs, projectsTable } from "@pcc/db";
 import type { LocalDb, Outcome } from "@pcc/local-db";
-import type { AgentEvent, AgentInfo, Approval, Decision, EndedStatus, Run, RunEvent, RunEventRecord } from "@pcc/protocol";
+import type { AgentEvent, AgentInfo, Approval, Decision, EndedStatus, Run, RunEvent, RunEventRecord, Worktree } from "@pcc/protocol";
 import type { Agent, Command, RunSignal } from "@pcc/types";
 import { config } from "./config";
 import { foldersOverlap } from "./folders";
@@ -12,6 +13,7 @@ import type { Provider, Turn, TurnResult } from "./provider";
 import { rememberProcess } from "./leftover";
 import { claimNextPending, failInterrupted, readSignals } from "./queue";
 import { sheetCall } from "./sheet-call";
+import { commitAll, createWorktree, mergeBack, removeWorktree, repositoryOf } from "./worktrees";
 
 const AGENTS_FRESH_MS = 30_000;
 
@@ -47,6 +49,9 @@ export class Runtime {
   private readonly work = new Set<Promise<void>>();
   private readonly outbox: Outbox;
   private agentsRead: { at: number; agents: Promise<AgentInfo[]> } | null = null;
+  /** Folders that Git changes right now, by agent. No agent may start in them. */
+  private readonly held = new Map<string, string[]>();
+  private readonly jobs = new Set<Promise<unknown>>();
   private closing = false;
 
   constructor(private readonly options: RuntimeOptions) {
@@ -54,7 +59,7 @@ export class Runtime {
   }
 
   get busy(): boolean {
-    return this.work.size > 0;
+    return this.work.size > 0 || this.jobs.size > 0;
   }
 
   activeRuns(): Run[] {
@@ -103,8 +108,7 @@ export class Runtime {
 
   /** Queues a message from this computer. */
   async send(agentId: string, instruction: string): Promise<Run> {
-    const agent = (await this.agents()).find(({ id }) => id === agentId);
-    if (!agent) throw new Error("This agent is not on this computer.");
+    const agent = await this.agentHere(agentId);
     if (agent.status !== "active") throw new Error(`${agent.name} is ${agent.status}, so it takes no messages.`);
     if (this.closing) throw new Error("The bridge is stopping.");
     const run = this.options.db.createRun({
@@ -112,7 +116,7 @@ export class Runtime {
       agent_name: agent.name,
       command_id: null,
       instruction,
-      cwd: agent.folder,
+      cwd: agent.worktree?.cwd ?? agent.folder,
       status: "queued",
     });
     this.publish(run.id, { type: "run_changed", run });
@@ -130,7 +134,11 @@ export class Runtime {
       });
     }
     const agents = await this.agentsRead.agents;
-    return agents.map((agent) => ({ ...agent, last_run: this.options.db.listRuns({ agent_id: agent.id, limit: 1 })[0] ?? null }));
+    return agents.map((agent) => ({
+      ...agent,
+      last_run: this.options.db.listRuns({ agent_id: agent.id, limit: 1 })[0] ?? null,
+      worktree: this.options.db.getWorktree(agent.id),
+    }));
   }
 
   /** Makes the agent's next message start a new conversation. */
@@ -138,6 +146,54 @@ export class Runtime {
     if ([...this.taken.values()].some((place) => place?.agentId === agentId)) return false;
     this.options.db.saveSession(agentId, "");
     return true;
+  }
+
+  /** Where the agent works. */
+  async workspace(agentId: string): Promise<{ cwd: string; worktree: Worktree | null }> {
+    const { folder, worktree } = await this.agentHere(agentId);
+    const cwd = worktree?.cwd ?? folder;
+    if (!isAbsolute(cwd)) throw new Error("This agent has no full path to a project folder.");
+    if (!existsSync(cwd)) throw new Error(`${cwd} does not exist.`);
+    return { cwd, worktree };
+  }
+
+  async createWorktree(agentId: string): Promise<Worktree> {
+    const agent = await this.agentHere(agentId);
+    if (agent.worktree) throw new Error(`${agent.name} already has its own copy.`);
+    if (!isAbsolute(agent.folder)) throw new Error(`${agent.name} has no full path to a project folder.`);
+    return this.hold(agentId, [], async () => {
+      const worktree = await createWorktree(agent, join(config.stateDir, "worktrees"));
+      this.options.db.createWorktree(worktree);
+      logger.info("worktree created", { agent_id: agentId, branch: worktree.branch });
+      return worktree;
+    });
+  }
+
+  removeWorktree(agentId: string): Promise<{ kept_branches: string[] }> {
+    const worktree = this.worktreeOf(agentId);
+    return this.hold(agentId, [worktree.path], async () => {
+      const kept_branches = await removeWorktree(worktree);
+      this.options.db.deleteWorktree(agentId);
+      logger.info("worktree removed", { agent_id: agentId, kept_branches });
+      return { kept_branches };
+    });
+  }
+
+  commitWorktree(agentId: string, text: string): Promise<true> {
+    const worktree = this.worktreeOf(agentId);
+    return this.hold(agentId, [worktree.path], async () => {
+      await commitAll(worktree, text);
+      return true as const;
+    });
+  }
+
+  mergeWorktree(agentId: string, base: string): Promise<true> {
+    const worktree = this.worktreeOf(agentId);
+    return this.hold(agentId, [worktree.path, repositoryOf(worktree)], async () => {
+      await mergeBack(worktree, base);
+      logger.info("worktree merged", { agent_id: agentId, branch: worktree.branch, base });
+      return true as const;
+    });
   }
 
   /** Takes nothing new. Runs that work may finish, runs that wait for the owner are ended. */
@@ -153,9 +209,9 @@ export class Runtime {
     for (const { turn } of this.active.values()) turn.kill();
   }
 
-  /** Resolves once every run has ended and was recorded. */
+  /** Resolves once every run has ended and was recorded, and Git has finished. */
   async idle(): Promise<void> {
-    while (this.work.size > 0) await Promise.all(this.work);
+    while (this.busy) await Promise.allSettled([...this.work, ...this.jobs]);
   }
 
   /** Writes what the sheet does not have yet. */
@@ -193,11 +249,58 @@ export class Runtime {
 
   /** Whether neither the agent nor its folder is in use. */
   private isFree(agent: Agent): boolean {
-    for (const place of this.taken.values()) {
-      if (!place) continue;
-      if (place.agentId === agent._id || foldersOverlap(place.folder, agent.local_project_path)) return false;
+    const folder = this.folderOf(agent);
+    return !this.user(agent._id, [folder]) && !this.isHeld(agent._id, folder);
+  }
+
+  /** The agent at work that is `agentId` or uses one of `folders`. */
+  private user(agentId: string, folders: string[]): string | undefined {
+    const places = [...this.taken.values()].flatMap((place) => place ?? []);
+    return places.find(
+      (place) => place.agentId === agentId || folders.some((folder) => foldersOverlap(place.folder, folder)),
+    )?.agentId;
+  }
+
+  private isHeld(agentId: string, folder: string): boolean {
+    return this.held.has(agentId) || [...this.held.values()].flat().some((held) => foldersOverlap(held, folder));
+  }
+
+  /** Where the agent works: in its own copy if it has one. */
+  private folderOf(agent: Agent): string {
+    return this.options.db.getWorktree(agent._id)?.cwd ?? agent.local_project_path;
+  }
+
+  /** Runs a Git job while neither the agent nor anyone in `folders` works. */
+  private async hold<T>(agentId: string, folders: string[], job: () => Promise<T>): Promise<T> {
+    if (this.closing) throw new Error("The bridge is stopping.");
+    const user = this.user(agentId, folders);
+    if (user === agentId) throw new Error("Not while this agent works. Wait until it is done, or stop it.");
+    if (user) throw new Error("Another agent works in the same project. Wait until it is done, or stop it.");
+    if (this.held.has(agentId) || folders.some((folder) => this.isHeld(agentId, folder))) {
+      throw new Error("The last change to this folder is not finished yet. Try again in a moment.");
     }
-    return true;
+    this.held.set(agentId, folders);
+    const work = job();
+    this.jobs.add(work);
+    try {
+      return await work;
+    } finally {
+      this.held.delete(agentId);
+      this.jobs.delete(work);
+      this.options.onFree();
+    }
+  }
+
+  private worktreeOf(agentId: string): Worktree {
+    const worktree = this.options.db.getWorktree(agentId);
+    if (!worktree) throw new Error("This agent has no copy of its own.");
+    return worktree;
+  }
+
+  private async agentHere(agentId: string): Promise<AgentInfo> {
+    const agent = (await this.agents()).find(({ id }) => id === agentId);
+    if (!agent) throw new Error("This agent is not on this computer.");
+    return agent;
   }
 
   private start(command: Command, agent: Agent): void {
@@ -213,7 +316,7 @@ export class Runtime {
 
   /** Holds the agent and its folder until `job` is over. `job` returns false when nothing ran. */
   private occupy(id: string, agent: Agent, job: () => Promise<boolean>): void {
-    this.taken.set(id, { agentId: agent._id, folder: agent.local_project_path });
+    this.taken.set(id, { agentId: agent._id, folder: this.folderOf(agent) });
     const work = job().then((ran) => {
       // Remembered after it ran, so a slow, outdated read can't make it look pending or interrupted.
       if (ran) this.taken.set(id, null);
@@ -237,7 +340,7 @@ export class Runtime {
       if (this.closing || this.runningCount() >= config.maxParallel) return;
       if (db.getRun(id)?.status !== "queued") continue; // Taken back during the read.
       const agent = agents.find((candidate) => candidate._id === agent_id);
-      const problem = agent ? findProblem(agent) : "This agent is no longer on this computer.";
+      const problem = agent ? this.findProblem(agent) : "This agent is no longer on this computer.";
       if (!agent || problem) this.endQueued(id, "failed", problem ?? "");
       else if (this.isFree(agent)) this.startOne(id, agent);
     }
@@ -246,7 +349,7 @@ export class Runtime {
   private startOne(runId: string, agent: Agent): void {
     this.occupy(runId, agent, async () => {
       try {
-        const run = this.options.db.startRun(runId, agent.local_project_path);
+        const run = this.options.db.startRun(runId, this.folderOf(agent));
         this.publish(runId, { type: "run_changed", run });
         await this.runTurn(run, agent);
       } catch (err) {
@@ -280,7 +383,11 @@ export class Runtime {
       this.save({ command_id: command._id, status: "failed", result: `Agent ${command.agent_id} no longer exists.` });
       return true;
     }
+    // Git may have started in the folder, or the agent's own copy may have gone, while the sheet was read.
+    const folder = this.folderOf(agent);
     const changed =
+      this.isHeld(agent._id, folder) ||
+      this.taken.get(command._id)?.folder !== folder ||
       agent.status !== "active" ||
       agent.device_id !== this.options.deviceId ||
       agent.local_project_path !== claimedFor.local_project_path;
@@ -292,7 +399,7 @@ export class Runtime {
       this.save({ command_id: command._id, status: "pending", result: null });
       return false;
     }
-    const problem = findProblem(agent);
+    const problem = this.findProblem(agent);
     if (problem) {
       this.save({ command_id: command._id, status: "failed", result: problem });
       this.show(agent._id, { state: "needs_you" });
@@ -304,7 +411,7 @@ export class Runtime {
       agent_name: agent.agent_name,
       command_id: command._id,
       instruction: command.instruction,
-      cwd: agent.local_project_path,
+      cwd: this.folderOf(agent),
     });
     await this.runTurn(run, agent);
     return true;
@@ -366,6 +473,22 @@ export class Runtime {
     if (outcome) await this.tryFlush();
   }
 
+  /** Why this agent can't be started, or null. */
+  private findProblem(agent: Agent): string | null {
+    const name = agent.agent_name;
+    if (agent.status !== "active") return `${name} is ${agent.status}, so it takes no messages.`;
+    if (!isAbsolute(agent.local_project_path ?? "")) {
+      return `${name} has no full path to a project folder. Set it in the agent's settings.`;
+    }
+    const worktree = this.options.db.getWorktree(agent._id);
+    if (!worktree) return null;
+    if (worktree.source !== agent.local_project_path) {
+      return `${name} has its own copy of ${worktree.source}, but its project folder is now ${agent.local_project_path}. Remove the copy in the desktop app first.`;
+    }
+    if (existsSync(worktree.cwd)) return null;
+    return `${name}'s own copy, ${worktree.path}, no longer exists. Remove it in the desktop app, and make a new one if you need it.`;
+  }
+
   private async readAgents(): Promise<AgentInfo[]> {
     const tabs = ["agents", "projects"];
     await sheetCall(tabs, () => prefetchTabs(tabs));
@@ -382,6 +505,7 @@ export class Runtime {
       status: agent.status,
       full_access: agent.full_access === true,
       last_run: null,
+      worktree: null,
     }));
   }
 
@@ -489,13 +613,6 @@ function buildPrompt(agent: Agent, instruction: string): string {
   }
   parts.push(`Instruction:\n${instruction}`);
   return parts.join("\n\n");
-}
-
-/** Why this agent can't be started, or null. */
-function findProblem(agent: Agent): string | null {
-  if (agent.status !== "active") return `${agent.agent_name} is ${agent.status}, so it takes no messages.`;
-  if (isAbsolute(agent.local_project_path ?? "")) return null;
-  return `${agent.agent_name} has no full path to a project folder. Set it in the agent's settings.`;
 }
 
 const CONTINUE = 'The conversation is kept: send "continue" to go on.';

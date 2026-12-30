@@ -1,4 +1,4 @@
-import type { AgentInfo, Approval, Run, RunEventRecord, RuntimeStatus } from "@pcc/protocol";
+import type { AgentInfo, Approval, Run, RunEventRecord, RuntimeStatus, Worktree } from "@pcc/protocol";
 
 /** Everything the window shows. Changed only through `reduce`. */
 export interface State {
@@ -39,6 +39,7 @@ export type Action =
   | { type: "status"; status: RuntimeStatus }
   | { type: "agents"; agents: AgentInfo[] }
   | { type: "agents_failed"; error: string }
+  | { type: "worktree"; agentId: string; worktree: Worktree | null }
   | { type: "history"; runs: Run[] }
   | { type: "events"; runId: string; events: RunEventRecord[] }
   | { type: "event"; record: RunEventRecord };
@@ -96,6 +97,11 @@ export function reduce(state: State, action: Action): State {
       };
     case "agents_failed":
       return { ...state, agentsError: action.error };
+    case "worktree":
+      return {
+        ...state,
+        agents: state.agents?.map((agent) => (agent.id === action.agentId ? { ...agent, worktree: action.worktree } : agent)) ?? null,
+      };
     case "history":
       return { ...state, runs: mergeRuns(state.runs, action.runs) };
     case "events":
@@ -156,6 +162,7 @@ export function knownAgents(state: State): AgentInfo[] {
       status: "active",
       full_access: false,
       last_run: null,
+      worktree: null,
     });
   }
   return [...agents.values()];

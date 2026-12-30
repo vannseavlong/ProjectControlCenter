@@ -79,6 +79,37 @@ it("does not ask with full access", async () => {
   expect(launches()[0]).not.toContain("--permission-prompt-tool");
 });
 
+it("runs commands in the sandbox, asks for all others, and keeps the bridge's own files and credentials away", async () => {
+  vi.stubEnv("ADMIN_OAUTH_REFRESH_TOKEN", "test");
+  await start("hello").turn.done;
+  await start("hello", { fullAccess: true }).turn.done;
+  const [limited, full] = launches();
+  const settings = JSON.parse(limited![limited!.indexOf("--settings") + 1]!);
+  expect(settings.permissions.ask).toEqual(["Bash"]);
+  expect(settings.sandbox).toMatchObject({ enabled: true, autoAllowBashIfSandboxed: true });
+  for (const name of ["bridge.env", "pcc.db", "runtime.sock", "backups"]) {
+    expect(settings.sandbox.filesystem.denyRead).toContain(join(config.stateDir, name));
+  }
+  expect(settings.permissions.deny).toContain(`Read(/${join(config.stateDir, "bridge.env")})`);
+  expect(settings.sandbox.filesystem.denyRead).not.toContain(join(config.stateDir, "worktrees"));
+  expect(full).not.toContain("--settings");
+  const launched = logged().filter((entry) => entry.args);
+  expect(launched.map((entry) => "sheetToken" in entry)).toEqual([false, false]);
+});
+
+it("says when a command would leave the sandbox, and which server it wants to reach", async () => {
+  const { turn, seen, asked } = start("ASK SANDBOX");
+  await asked(2);
+  expect(seen.approvals).toEqual([
+    { requestId: "r1", tool: "Bash outside the sandbox", detail: "git push" },
+    { requestId: "r2", tool: "Network access", detail: "a.test" },
+  ]);
+  turn.answer("r1", "allow");
+  turn.answer("r2", "deny");
+  expect(await turn.done).toMatchObject({ denied: ["Network access: a.test"] });
+  expect(replies()[0]).toMatchObject({ updatedInput: { dangerouslyDisableSandbox: true } });
+});
+
 it("passes on an approval with the unchanged input", async () => {
   const { turn, seen, asked } = start("ASK");
   await asked();
@@ -260,7 +291,7 @@ it("survives callbacks that throw, and denies what nobody was asked about", asyn
 });
 
 it("accepts only a CLI that can ask for approval", async () => {
-  const flags = "--input-format --output-format --include-partial-messages --permission-mode --session-id --resume";
+  const flags = "--input-format --output-format --include-partial-messages --permission-mode --session-id --resume --settings";
   vi.stubEnv("FAKE_CLAUDE_HELP", flags);
   await expect(claudeProvider.verify()).rejects.toThrow(/too old \(no --permission-prompt-tool\)/);
   vi.stubEnv("FAKE_CLAUDE_HELP", `${flags} --permission-prompt-tool`);

@@ -25,6 +25,7 @@ const agent = (fields: Partial<AgentInfo> = {}): AgentInfo => ({
   status: "active",
   full_access: false,
   last_run: null,
+  worktree: null,
   ...fields,
 });
 const approval = (id: string, status: Approval["status"] = "pending"): Approval => ({

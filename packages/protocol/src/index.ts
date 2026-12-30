@@ -4,7 +4,7 @@
  */
 
 /** Goes up when a client needs something an older runtime does not have. Runtimes before 2 don't report it. */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 /** `interrupted`: the runtime itself went away. */
 export type EndedStatus = "done" | "failed" | "stopped" | "interrupted";
@@ -78,6 +78,63 @@ export interface AgentInfo {
   status: "active" | "paused" | "fired";
   full_access: boolean;
   last_run: Run | null;
+  /** Its own copy of the project, when it has one. It then works there and not in `folder`. */
+  worktree: Worktree | null;
+}
+
+/** An agent's own copy of a project: a Git worktree on a branch of its own. */
+export interface Worktree {
+  agent_id: string;
+  /** The agent's project folder when the copy was made. */
+  source: string;
+  /** Top folder of the copy, and the folder in it that matches `source`. */
+  path: string;
+  cwd: string;
+  /** Git's own files for this copy. */
+  git_dir: string;
+  branch: string;
+  /** Branch that `source` was on. The work goes back there. */
+  base: string;
+  created_at: string;
+}
+
+export interface ChangedFile {
+  /** From the top of the repository. */
+  path: string;
+  /** Set when it was renamed. */
+  old_path: string | null;
+  kind: "added" | "changed" | "deleted" | "renamed" | "untracked" | "conflict";
+  /** Lines. Null when they can't be counted: a binary or an untracked file. */
+  added: number | null;
+  removed: number | null;
+}
+
+/** What differs from the base branch in an agent's own copy, or from the last commit in a project folder. */
+export interface Changes {
+  /** Null when no branch is checked out. */
+  branch: string | null;
+  /** Not committed yet. Untracked files count. */
+  uncommitted: number;
+  /** The branch the work goes to. Null without an own copy. */
+  base: string | null;
+  /** Commits that the base branch does not have, and the other way round. Null without an own copy. */
+  ahead: number | null;
+  behind: number | null;
+  files: ChangedFile[];
+  /** More than `files` when the list was cut. */
+  total: number;
+}
+
+export interface FileEntry {
+  name: string;
+  kind: "folder" | "file" | "other";
+}
+
+/** Text for the screen. `cut`: only the beginning. */
+export interface TextView {
+  text: string;
+  cut: boolean;
+  binary: boolean;
 }
 
 export interface RuntimeStatus {
@@ -109,6 +166,20 @@ export interface RuntimeMethods {
   "runs.stop": { params: { run_id: string }; result: boolean };
   /** False when it was answered before or the run is over. */
   "approvals.answer": { params: { approval_id: string; decision: Decision }; result: boolean };
+  /** Gives the agent its own copy, on a new branch from the project folder's last commit. Not while it works. */
+  "worktrees.create": { params: { agent_id: string }; result: Worktree };
+  /** Refused while the copy has uncommitted changes. Branches with commits the project folder lacks stay. */
+  "worktrees.remove": { params: { agent_id: string }; result: { kept_branches: string[] } };
+  /** Commits everything in the agent's own copy. */
+  "worktrees.commit": { params: { agent_id: string; message: string }; result: true };
+  /** Merges the copy's branch into `base` from `Changes`, in the project folder. On a conflict nothing changes. */
+  "worktrees.merge": { params: { agent_id: string; base: string }; result: true };
+  "changes.list": { params: { agent_id: string }; result: Changes };
+  /** `path` as in `ChangedFile`. */
+  "changes.diff": { params: { agent_id: string; path: string }; result: TextView };
+  /** Folders first. `path` is relative to the folder the agent works in, empty for that folder itself. */
+  "files.list": { params: { agent_id: string; path: string }; result: FileEntry[] };
+  "files.read": { params: { agent_id: string; path: string }; result: TextView };
   /** Ends the runtime once working agents are done. Waiting ones are ended, their sessions stay. */
   shutdown: { params: Record<string, never>; result: true };
   /** From here on this connection receives every event as a `RuntimePush`. */
