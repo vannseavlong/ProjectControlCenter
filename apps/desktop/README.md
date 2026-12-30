@@ -7,7 +7,28 @@ Agents run in the runtime, never in here, so closing or quitting the app does no
 
 macOS only for now. Windows needs a named pipe in `src-tauri/src/connection.rs`.
 
-## Build and install
+## Install
+
+Download it from the **Download** page of the portal, open the file and drag the app to Applications. The app is not signed
+by Apple, so the first time you have to allow it: System Settings, Privacy & Security, **Open Anyway**. For Apple silicon only.
+
+If the runtime does not start after that, macOS may still block the Node inside the app. This removes the mark of a download:
+`xattr -dr com.apple.quarantine "/Applications/Project Control Center.app"`
+
+## Release a new version
+
+On a commit of `main`, with the next version number:
+
+```bash
+git fetch origin main
+git tag desktop-v0.2.0 origin/main
+git push origin desktop-v0.2.0
+```
+
+GitHub then tests, builds and publishes it (`.github/workflows/desktop-release.yml`). The Download page then shows
+it. Releases are public, as this repository is. To test the build only, start the workflow by hand on the Actions tab.
+
+## Build it yourself
 
 Needs Rust and Node 22.9 or newer from nodejs.org or nvm (Homebrew's Node can't be shipped, the build says so).
 
@@ -17,13 +38,14 @@ pnpm --filter @pcc/desktop app:build
 open apps/desktop/src-tauri/target/release/bundle/macos   # drag the app to Applications
 ```
 
-The app is signed for local use only. Built on the computer it runs on, it opens without a warning. Handing it to
-others needs an Apple Developer account. The app contains Node and the bridge, so it has to be rebuilt to update either.
+Built on the computer it runs on, the app opens without a warning. It contains Node and the bridge, so it has to be rebuilt to update either.
 
 ## First start
 
 1. Give the runtime its Google Sheet access once. The app shows the same command until the file exists:
    `mkdir -p ~/.pcc && cp apps/agent-bridge/.env ~/.pcc/bridge.env && chmod 600 ~/.pcc/bridge.env`
+   On a Mac without the project folder, copy `~/.pcc/bridge.env` from a Mac where the app works, for example with AirDrop.
+   Take `AGENT_BRIDGE_DEVICE_NAME` out if it is set, each computer needs its own name.
 2. Stop a bridge that runs in a terminal or through `launchd`. Only one can run, and one that is older than the app is
    refused, the app then asks you to stop it. A `launchd` job starts its bridge again after "Stop runtime", so use either that or the app.
 3. Press **Start the runtime**. It goes on after the app quits, until "Stop runtime" or a restart of the computer.
