@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useState, type FormEvent } from "react";
+import { Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import { Mic, MicOff, Send } from "lucide-react";
 import ReactMarkdown from "react-markdown";
@@ -21,11 +21,12 @@ import type { Agent } from "@pcc/types";
 import { useAgents } from "@/hooks/useAgents";
 import { useDevices } from "@/hooks/useDevices";
 import { useNow } from "@/hooks/useNow";
-import { useCommandPoll } from "@/hooks/useCommandPoll";
+import { useCommandPoll, type CommandOutcome } from "@/hooks/useCommandPoll";
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
 import { agentWorkState } from "@/lib/devices";
 import { api } from "@/lib/api-client";
 import { playSynthesizedSpeech } from "@/lib/tts-client";
+import { AgentRunCard } from "@/components/AgentRunCard";
 
 const QUICK_COMMANDS = ["Give me a status report", "What's blocking you?", "Assign a new task"];
 
@@ -81,6 +82,12 @@ function VoiceConsole() {
   const now = useNow();
   const work = selectedAgent ? agentWorkState(selectedAgent, devices, now) : null;
 
+  // Tells `sendMessage` that the agent was switched while its request was on the way.
+  const currentAgentId = useRef(agentId);
+  useEffect(() => {
+    currentAgentId.current = agentId;
+  }, [agentId]);
+
   // If the user switches agents mid-poll (or navigates away), don't let a stale reply land in
   // what's now a different agent's transcript.
   useEffect(() => {
@@ -88,15 +95,26 @@ function VoiceConsole() {
   }, [agentId, cancel]);
 
   async function sendMessage(text: string) {
-    if (!agentId || !text.trim()) return;
+    if (!agentId || !text.trim() || sending) return;
     const userEntry: LogEntry = { id: crypto.randomUUID(), role: "user", text, at: new Date().toISOString() };
     setLog((prev) => [...prev, userEntry]);
     setInputText("");
     setSending(true);
     try {
       const { command_id } = await api.agents.sendMessage(agentId, text);
-      const outcome = await poll(command_id);
-      if (outcome.kind === "done") {
+      const outcome: CommandOutcome =
+        currentAgentId.current === agentId ? await poll(command_id, agentId) : { kind: "cancelled" };
+      if (outcome.kind === "cancelled") {
+        setLog((prev) => [
+          ...prev,
+          {
+            id: crypto.randomUUID(),
+            role: "system",
+            text: `You switched agent, so the reply from ${selectedAgent?.agent_name ?? "the last one"} will not show here. Its message was still sent.`,
+            at: new Date().toISOString(),
+          },
+        ]);
+      } else if (outcome.kind === "done") {
         const replyText = outcome.command.result ?? "";
         setLog((prev) => [...prev, { id: crypto.randomUUID(), role: "agent", text: replyText, at: new Date().toISOString() }]);
         void speak(replyText, selectedAgent);
@@ -109,12 +127,15 @@ function VoiceConsole() {
           {
             id: crypto.randomUUID(),
             role: "system",
-            text: "Still running — this is taking longer than expected. It may still finish in the background; check back later.",
+            text:
+              outcome.status === "pending"
+                ? "Not started yet, and this page stopped checking. The message stays queued until the agent's computer is online and free."
+                : "No reply yet, and the agent's computer does not report that it is working on this. This page stopped checking. A late result will be in the command_queue tab of the sheet.",
             at: new Date().toISOString(),
           },
         ]);
       } else {
-        setLog((prev) => [...prev, { id: crypto.randomUUID(), role: "system", text: outcome.message, at: new Date().toISOString() }]);
+        setLog((prev) => [...prev, { id: crypto.randomUUID(), role: "system", text: `Could not check for the reply: ${outcome.message}`, at: new Date().toISOString() }]);
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to reach the agent";
@@ -134,7 +155,7 @@ function VoiceConsole() {
       <h1 className="text-2xl font-semibold">Voice Console</h1>
 
       <Card className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <span className="text-sm text-muted-foreground">Agent</span>
           <Select value={agentId} onValueChange={setAgentId}>
             <SelectTrigger className="w-64">
@@ -152,6 +173,8 @@ function VoiceConsole() {
         </div>
         {!supported ? <Badge variant="outline">Mic not supported in this browser</Badge> : null}
       </Card>
+
+      {selectedAgent ? <AgentRunCard key={selectedAgent._id} agent={selectedAgent} devices={devices} now={now} /> : null}
 
       <Card className="flex min-h-80 flex-col gap-2">
         {log.length === 0 ? (
@@ -189,7 +212,7 @@ function VoiceConsole() {
       <Card className="space-y-3">
         <div className="flex flex-wrap gap-2">
           {QUICK_COMMANDS.map((command) => (
-            <Button key={command} variant="secondary" className="h-8 text-xs" disabled={!agentId} onClick={() => void sendMessage(command)}>
+            <Button key={command} variant="secondary" className="h-8 text-xs" disabled={!agentId || sending} onClick={() => void sendMessage(command)}>
               {command}
             </Button>
           ))}

@@ -8,12 +8,16 @@ import type {
   Project,
   ProjectPlatform,
   ProjectType,
+  RunSignal,
 } from "@pcc/types";
 import type { AccessTokenStatus } from "@/lib/access-token";
 import { unpackPings, type PackedPings } from "@/lib/ping-wire";
 import type { PingResult, WakeResult } from "@/lib/render";
 import type { VercelDeploymentStatus } from "@/lib/vercel";
 import type { ReachabilityResult } from "@/lib/reachability";
+
+/** The server refused the request, so nothing was changed. Any other error leaves that open. */
+export class RefusedError extends Error {}
 
 async function fetchJson<T>(input: string, init?: RequestInit): Promise<T> {
   const response = await fetch(input, {
@@ -22,7 +26,8 @@ async function fetchJson<T>(input: string, init?: RequestInit): Promise<T> {
   });
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { error?: string } | null;
-    throw new Error(body?.error ?? `Request to ${input} failed with status ${response.status}`);
+    const message = body?.error ?? `Request to ${input} failed with status ${response.status}`;
+    throw response.status < 500 ? new RefusedError(message) : new Error(message);
   }
   return response.json() as Promise<T>;
 }
@@ -80,6 +85,10 @@ export interface UpdateAgentInput {
   brief?: string;
   device_id?: string;
   full_access?: boolean;
+}
+
+export interface SendRunSignalInput extends Pick<RunSignal, "kind" | "target_id"> {
+  agent_id: string;
 }
 
 export interface SaveSettingInput {
@@ -189,6 +198,11 @@ export const api = {
   },
   devices: {
     list: () => fetchJson<{ devices: Device[]; waiting: Record<string, number> }>("/api/devices"),
+  },
+  runSignals: {
+    /** Only leaves the answer in the sheet: the computer picks it up on its next poll. */
+    send: (input: SendRunSignalInput) =>
+      fetchJson<{ signal: RunSignal }>("/api/run-signals", { method: "POST", body: JSON.stringify(input) }),
   },
   commands: {
     /** 404s if the command doesn't exist. */

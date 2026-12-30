@@ -1,0 +1,270 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { AgentEvent } from "@pcc/protocol";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { claudeProvider } from "./claude-provider";
+import { config } from "./config";
+import type { Turn, TurnOptions } from "./provider";
+
+const fake = fileURLToPath(new URL("./test/fake-claude-stream.mjs", import.meta.url));
+let dir: string;
+let log: string;
+
+interface LogEntry {
+  args?: string[];
+  signal?: string;
+  stdin?: { type: string; request?: { subtype: string }; response?: { response: unknown } };
+}
+const logged = () =>
+  readFileSync(log, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as LogEntry);
+const launches = () => logged().flatMap((entry) => (entry.args ? [entry.args] : []));
+const replies = () => logged().flatMap(({ stdin }) => (stdin?.response ? [stdin.response.response] : []));
+
+function start(prompt: string, extra: Partial<TurnOptions> = {}) {
+  const seen = {
+    sessions: [] as string[],
+    pids: [] as number[],
+    events: [] as AgentEvent[],
+    approvals: [] as { requestId: string; tool: string; detail: string }[],
+    cancelled: [] as string[],
+  };
+  const turn: Turn = claudeProvider.startTurn({
+    cwd: dir,
+    prompt,
+    fullAccess: false,
+    timeoutMs: 10_000,
+    onSession: (id) => seen.sessions.push(id),
+    onProcess: (pid) => seen.pids.push(pid),
+    onEvent: (event) => seen.events.push(event),
+    onApproval: (request) => seen.approvals.push(request),
+    onApprovalCancelled: (id) => seen.cancelled.push(id),
+    ...extra,
+  });
+  const asked = (count = 1) => vi.waitFor(() => expect(seen.approvals).toHaveLength(count), 5_000);
+  const prompted = () => vi.waitFor(() => expect(logged().some((entry) => entry.stdin)).toBe(true), 5_000);
+  return { turn, seen, asked, prompted };
+}
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "pcc-claude-provider-"));
+  log = join(dir, "claude.log");
+  writeFileSync(log, "");
+  vi.stubEnv("FAKE_CLAUDE_LOG", log);
+  config.claudeBin = fake;
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+it("runs a turn and reports session, process and answer", async () => {
+  const { turn, seen } = start("hello");
+  expect(await turn.done).toEqual({ outcome: "done", text: "All good.", denied: [], exitCode: 0, costUsd: 0.01 });
+  expect(seen.pids).toHaveLength(1);
+  const [args] = launches();
+  expect(args!.slice(-2)).toEqual(["--session-id", seen.sessions[0]]);
+  expect(args!.join(" ")).toContain("--permission-mode acceptEdits --permission-prompt-tool stdio");
+});
+
+it("does not ask with full access", async () => {
+  const { turn, seen } = start("ASK", { fullAccess: true });
+  expect((await turn.done).text).toBe("allow");
+  expect(seen.approvals).toEqual([]);
+  expect(launches()[0]).toContain("bypassPermissions");
+  expect(launches()[0]).not.toContain("--permission-prompt-tool");
+});
+
+it("passes on an approval with the unchanged input", async () => {
+  const { turn, seen, asked } = start("ASK");
+  await asked();
+  expect(seen.approvals).toEqual([{ requestId: "r1", tool: "Bash", detail: "git push" }]);
+  turn.answer("unknown", "deny");
+  turn.answer("r1", "allow");
+  turn.answer("r1", "deny");
+  expect(await turn.done).toMatchObject({ outcome: "done", text: "allow", denied: [] });
+  expect(replies()).toEqual([{ behavior: "allow", updatedInput: { command: "git push", description: "Push" } }]);
+});
+
+it("passes on a denial and lists it once", async () => {
+  const { turn, asked } = start("ASK");
+  await asked();
+  turn.answer("r1", "deny");
+  expect(await turn.done).toMatchObject({ outcome: "done", text: "deny", denied: ["Bash: git push"] });
+});
+
+it("keeps two open approvals apart and shows all of an input that has a say", async () => {
+  const { turn, seen, asked } = start("ASK TWO");
+  await asked(2);
+  expect(seen.approvals[1]).toEqual({ requestId: "r2", tool: "Write", detail: '{"file_path":"/a","content":"é"}' });
+  turn.answer("r2", "deny");
+  turn.answer("r1", "allow");
+  expect(await turn.done).toMatchObject({ text: "allow deny", denied: ['Write: {"file_path":"/a","content":"é"}'] });
+});
+
+it("shows a description that is not Bash's, because the tool may send it somewhere", async () => {
+  const { turn, seen, asked } = start("ASK MCP");
+  await asked();
+  expect(seen.approvals[0]!.detail).toBe('{"url":"https://a.test","description":"key=123"}');
+  turn.answer("r1", "deny");
+  await turn.done;
+});
+
+it("stops while waiting, without calling the open request denied", async () => {
+  const { turn, seen, asked } = start("ASK");
+  await asked();
+  turn.stop();
+  expect(seen.cancelled).toEqual(["r1"]);
+  turn.answer("r1", "allow");
+  const result = await turn.done;
+  expect(result).toMatchObject({ outcome: "stopped", denied: [], exitCode: 1 });
+  expect(result.text).toMatch(/^Stopped by you/);
+  expect(replies()).toEqual([]);
+  expect(seen.cancelled).toEqual(["r1"]);
+});
+
+it("does not count waiting for an approval as working time", async () => {
+  const { turn, asked } = start("ASK", { timeoutMs: 1_500 });
+  await asked();
+  await new Promise((resolve) => setTimeout(resolve, 1_800));
+  turn.answer("r1", "allow");
+  expect(await turn.done).toMatchObject({ outcome: "done", text: "allow" });
+});
+
+it("goes on counting after a request was withdrawn", async () => {
+  const { turn, seen } = start("ASK WITHDRAW HANG", { timeoutMs: 1_000 });
+  expect(await turn.done).toMatchObject({ outcome: "timeout" });
+  expect(seen.cancelled).toEqual(["r1"]);
+});
+
+it("ends a turn at the time limit", async () => {
+  const result = await start("HANG", { timeoutMs: 600 }).turn.done;
+  expect(result.outcome).toBe("timeout");
+  expect(result.text).toMatch(/^Stopped after the 1-minute limit/);
+});
+
+it("uses force when the interrupt is ignored", async () => {
+  const { turn, prompted } = start("HANG IGNORE");
+  await prompted();
+  turn.stop();
+  expect(await turn.done).toMatchObject({ outcome: "stopped", exitCode: null });
+  expect(logged().flatMap(({ signal }) => signal ?? [])).toEqual(["SIGINT", "SIGTERM"]);
+});
+
+it("kills at once", async () => {
+  const { turn, prompted } = start("HANG IGNORE");
+  await prompted();
+  turn.kill();
+  expect(await turn.done).toMatchObject({ outcome: "stopped", exitCode: null });
+  expect(logged().some(({ signal }) => signal)).toBe(false);
+});
+
+it("keeps an answer that arrives before the stop takes effect", async () => {
+  const { turn, prompted } = start("HANG LATE");
+  await prompted();
+  turn.stop();
+  expect(await turn.done).toMatchObject({ outcome: "done", text: "Finished anyway." });
+});
+
+it("starts one new session when the stored one is gone", async () => {
+  const { turn, seen } = start("hello", { resumeSessionId: "gone" });
+  expect(await turn.done).toMatchObject({ outcome: "done", text: "All good." });
+  expect(launches().map((args) => args.slice(-2))).toEqual([
+    ["--resume", "gone"],
+    ["--session-id", seen.sessions[1]],
+  ]);
+  expect(seen.sessions[0]).toBe("gone");
+  expect(seen.pids).toHaveLength(2);
+});
+
+it("does not start the new session when it was stopped in the meantime", async () => {
+  const { turn } = start("hello", { resumeSessionId: "gone" });
+  turn.stop();
+  expect(await turn.done).toMatchObject({ outcome: "stopped" });
+  expect(launches().length).toBeLessThanOrEqual(1);
+});
+
+it("does not run twice when the answer mentions a missing session", async () => {
+  const { turn } = start("QUOTE", { resumeSessionId: "known" });
+  expect(await turn.done).toMatchObject({ outcome: "failed", text: "No conversation found with session ID" });
+  expect(launches()).toHaveLength(1);
+});
+
+it("takes the answer when a program left behind keeps the output open", async () => {
+  const started = Date.now();
+  expect(await start("SERVER").turn.done).toMatchObject({ outcome: "done", text: "All good." });
+  expect(Date.now() - started).toBeLessThan(2_500);
+});
+
+it("ends a process that stays after its answer, and keeps the answer", async () => {
+  expect(await start("STAY IGNORE").turn.done).toMatchObject({ outcome: "done", text: "All good.", exitCode: null });
+});
+
+it("reports a launch that fails", async () => {
+  config.claudeBin = join(dir, "missing");
+  const { turn, seen } = start("hello");
+  expect(await turn.done).toMatchObject({ outcome: "failed", text: expect.stringMatching(/ENOENT/), exitCode: null });
+  expect(seen.pids).toEqual([]);
+  expect(await start("hello", { cwd: "a\0b" }).turn.done).toMatchObject({ outcome: "failed" });
+});
+
+it("shows what a crashed process left behind", async () => {
+  const result = await start("CRASH").turn.done;
+  expect(result).toMatchObject({ outcome: "failed", exitCode: 3, costUsd: null });
+  expect(result.text).toBe("Segmentation something\n--- stderr ---\nit broke");
+});
+
+it("never gives an empty answer", async () => {
+  expect((await start("EMPTY").turn.done).text).not.toBe("");
+});
+
+it("puts split lines and characters back together", async () => {
+  const { turn, seen } = start("SPLIT");
+  await turn.done;
+  expect(seen.events).toEqual([{ type: "text", text: "Ünï 🚀" }]);
+});
+
+it("translates messages and leaves out thinking and the words of subagents", async () => {
+  const { turn, seen } = start("EVENTS");
+  await turn.done;
+  expect(seen.events).toEqual([
+    { type: "text_delta", text: "x" },
+    { type: "text", text: "Hello" },
+    { type: "tool_use", tool_use_id: "t1", tool: "Bash", detail: '{"command":"ls","run_in_background":true}' },
+    { type: "tool_result", tool_use_id: "t1", is_error: false, preview: "y".repeat(2000) },
+    { type: "limit", blocked: false, window: "five_hour", used: 0.1, resets_at: "2026-12-29T04:10:00.000Z" },
+    { type: "limit", blocked: true, window: "new_window", used: null, resets_at: null },
+  ]);
+});
+
+it("answers a control request it does not know", async () => {
+  expect((await start("UNKNOWN").turn.done).text).toBe("not supported: something_new");
+});
+
+it("survives a process that closed its input", async () => {
+  vi.stubEnv("FAKE_CLAUDE_CLOSED_STDIN", "1");
+  const { turn } = start("x".repeat(1_000_000));
+  expect(await turn.done).toMatchObject({ outcome: "failed", exitCode: 4 });
+});
+
+it("survives callbacks that throw, and denies what nobody was asked about", async () => {
+  const fail = () => {
+    throw new Error("no");
+  };
+  const callbacks = { onSession: fail, onProcess: fail, onEvent: fail, onApproval: fail, onApprovalCancelled: fail };
+  expect(await start("ASK", callbacks).turn.done).toMatchObject({ outcome: "done", denied: ["Bash: git push"] });
+});
+
+it("accepts only a CLI that can ask for approval", async () => {
+  const flags = "--input-format --output-format --include-partial-messages --permission-mode --session-id --resume";
+  vi.stubEnv("FAKE_CLAUDE_HELP", flags);
+  await expect(claudeProvider.verify()).rejects.toThrow(/too old \(no --permission-prompt-tool\)/);
+  vi.stubEnv("FAKE_CLAUDE_HELP", `${flags} --permission-prompt-tool`);
+  await claudeProvider.verify();
+  config.claudeBin = join(dir, "missing");
+  await expect(claudeProvider.verify()).rejects.toThrow(/ENOENT/);
+});

@@ -10,15 +10,34 @@ Code CLI, and writes results back to the row. The portal side is built too.
 The portal runs on Vercel and can't reach your files or run the Claude Code CLI. This process runs on each of your
 computers instead, one per computer.
 
-1. **Start.** Checks that the Claude CLI can block unapproved actions, adds the `devices` tab and the missing `agents`
-   columns to the sheet, and registers this computer. Exits if any of that fails, or if a bridge already runs here.
-2. **Interrupted work.** An agent that outlived a killed bridge is stopped. Commands of this computer that were cut off
+1. **Start.** Checks that the Claude CLI can ask for approval, adds missing tabs and columns to the sheet, and registers
+   this computer. Exits if any of that fails, or if a bridge already runs here.
+2. **Interrupted work.** Agents that outlived a killed bridge are stopped. Commands of this computer that were cut off
    are marked `failed` with an explanation. They are never repeated on their own.
-3. **Every 10 s** it takes the oldest `pending` command of an `active` agent assigned to this computer, runs it in the
-   agent's folder, and writes the result back. One command at a time. A result the sheet refuses is kept in `~/.pcc`
-   and written later.
-4. **Every 30 s** it reports that the computer is online, and what each agent is doing.
-5. **Stop.** On `SIGINT` or `SIGTERM` it finishes the current command first. A second signal ends that command too.
+3. **Every 10 s** it takes `pending` commands of `active` agents assigned to this computer, oldest first, and starts
+   agents while fewer than three work. A result the sheet refuses is kept on this computer and written later.
+4. **Questions.** An agent that needs approval waits. The question goes to the portal, and to clients on this computer.
+   While agents are active, each poll also reads the portal's answers (`run_signals`): allow, deny or stop.
+5. **Every 30 s** it reports that the computer is online, and what each agent is doing.
+6. **Stop.** On `SIGINT` or `SIGTERM` working agents finish first, and waiting ones are ended with their conversation
+   kept. A second signal ends everything.
+
+Two agents never work in the same folder, or in a folder inside the other's. The second message waits.
+
+## Watching live
+
+```bash
+pnpm --filter @pcc/agent-bridge watch   # live output, and allow, deny or stop without the 10 s delay
+```
+
+It talks to the bridge over a socket in `~/.pcc` that only your user can open. The desktop app will use the same
+connection, see `packages/protocol`.
+
+## What is kept on this computer
+
+`~/.pcc/pcc.db` (SQLite, `packages/local-db`) holds runs, events, approvals, conversations and results not yet in the
+sheet. Command output can contain private data, so the file is readable by your user only. A copy is made once a day in
+`~/.pcc/backups`, the last seven are kept. Nothing is deleted from the database yet.
 
 ## Several computers
 
@@ -31,9 +50,12 @@ computers instead, one per computer.
 - **Copying a home folder to another computer** (Migration Assistant, a restored backup) copies the id too. Delete
   `~/.pcc` on the new computer before starting the bridge there, or both take the same commands.
 - **Windows:** run the bridge inside WSL. Directly on Windows it is untested, and can't start an npm-installed `claude`.
-- Every computer and the portal share Google's limit of 60 sheet reads per minute. An idle bridge uses about 8.
+- Every computer and the portal share Google's limit of 60 sheet reads per minute. An idle bridge uses about 8,
+  one with active agents about 14, and each open portal page 6 to 12.
 
 ## Running it locally (foreground / dev)
+
+Needs Node 22 or newer, because of the local database.
 
 ```bash
 pnpm --filter @pcc/agent-bridge dev     # tsx watch — restarts on source changes, for iterating on the daemon itself
@@ -54,7 +76,9 @@ don't share env across sibling packages — see the root `CLAUDE.md`'s Data laye
 | `ADMIN_SHEET_ID` | yes | The admin Google Sheet this daemon reads/writes |
 | `ADMIN_OAUTH_REFRESH_TOKEN` | yes | Same value as `packages/db/.env` |
 | `AGENT_BRIDGE_POLL_INTERVAL_MS` | no | Default `10000` (10s) |
+| `AGENT_BRIDGE_MAX_PARALLEL` | no | Default `3` agents at once |
 | `AGENT_BRIDGE_COMMAND_TIMEOUT_MS` | no | Default `600000` (10 min) — see "Known limitations" |
+| `AGENT_BRIDGE_APPROVAL_WAIT_MS` | no | Default `43200000` (12 h) |
 | `AGENT_BRIDGE_MAX_RESULT_LENGTH` | no | Default `40000` — see "Known limitations" |
 | `AGENT_BRIDGE_DEVICE_NAME` | no | Name shown in the portal. Default: the computer's host name |
 | `AGENT_BRIDGE_STATE_DIR` | no | Default `~/.pcc` |
@@ -99,7 +123,7 @@ the locations below):
   <true/>
   <key>KeepAlive</key>
   <true/>
-  <!-- Seconds to finish the current command when stopped. The default, 20, would cut it off. -->
+  <!-- Seconds to finish running agents when stopped. The default, 20, would cut it off. -->
   <key>ExitTimeOut</key>
   <integer>660</integer>
 
@@ -125,13 +149,18 @@ Note this still doesn't cover the machine being asleep or powered off — see "K
 
 ## What an agent may do
 
-By default (`acceptEdits` with `--permission-prompts none`) an agent can read and edit files in its folder and run what
-the project's or your own Claude settings already allow. Anything else is blocked, listed in the reply under "Needs
-you", and the agent shows as "Needs you" in the portal. To let a project's agents run its tests, add them to that
+By default an agent can read and edit files in its folder and run what the project's or your own Claude settings already
+allow. For anything else it stops and asks, and the portal shows "Waiting for your answer" with the whole command.
+**Allow once** covers that one action. To let a project's agents run its tests without asking, add them to that
 project's `.claude/settings.json` permissions.
 
+- A question too long to show in full in the portal can only be allowed on the computer itself, with `watch`.
+- After 12 hours without an answer the run is ended and its conversation kept.
+- Waiting does not count towards the 10 minutes, and does not take up one of the three places. An answered agent goes on
+  at once, so for a moment more than three can work.
+
 **Full access** in the agent's settings turns all of that off (`bypassPermissions`). Use it only for a folder and
-computer where any command is acceptable. Approving a single blocked action from the portal is not built yet.
+computer where any command is acceptable.
 
 `claude -p` also runs the hooks and MCP servers of the project folder without asking, so only point agents at
 repositories you trust.
@@ -140,9 +169,10 @@ repositories you trust.
 
 - **10-minute limit** per command (`AGENT_BRIDGE_COMMAND_TIMEOUT_MS`). The run is stopped, the conversation is kept, and
   the next message continues it.
-- **One command at a time** per computer.
-- **Sessions only grow.** Long conversations get slower and more expensive. To start fresh, stop the bridge and remove
-  the agent from `~/.pcc/sessions.json`; also clear `claude_session_id` in the sheet if it has one.
+- **A restart ends running agents.** Their conversations are kept, so "continue" picks them up. In `dev`, every change to
+  the bridge's source is a restart.
+- **Sessions only grow.** Long conversations get slower and more expensive. There is
+  no button to start fresh yet.
 - **Sessions stay on their computer.** An agent moved to another one starts a new conversation.
 - **Sleep.** On macOS the computer stays awake while an agent works, unless the lid is closed.
 - **Results** are cut at 40,000 characters, because a sheet cell holds about 50,000.

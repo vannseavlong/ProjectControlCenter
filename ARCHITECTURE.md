@@ -18,11 +18,12 @@ flowchart TB
         API["API routes"]
     end
     Cron["GitHub Actions: health-check-cron.yml<br/>every 4 hours, or by hand"]
-    DB[("Admin Google Sheet<br/>projects, ping_logs, agents,<br/>command_queue, settings, portfolio, devices")]
+    DB[("Admin Google Sheet<br/>projects, ping_logs, agents,<br/>command_queue, settings, portfolio, devices, run_signals")]
     Services["Your backends and frontends"]
     VercelAPI["Vercel API"]
     subgraph local["Each of your computers"]
-        Bridge["agent-bridge daemon"] --> CLI["Claude Code CLI"]
+        Bridge["agent-bridge daemon"] --> CLI["Claude Code CLI<br/>up to 3 at once"]
+        Bridge --> Local[("SQLite in ~/.pcc")]
     end
 
     UI <-->|"session cookie, polled every 45 s"| API
@@ -65,8 +66,8 @@ Vercel — this is the intentional bridge between the hosted portal and your loc
 since Vercel can't reach either.
 
 The daemon is built, see [apps/agent-bridge/README.md](./apps/agent-bridge/README.md). It runs on every computer you
-use, and each agent is assigned to one of them. Actions that need approval are blocked and reported, unless the agent
-has full access. The flow:
+use, and each agent is assigned to one of them. An agent that needs approval waits for your answer, unless it has full
+access. The flow:
 
 ```mermaid
 sequenceDiagram
@@ -81,6 +82,12 @@ sequenceDiagram
     Bridge->>Q: poll for pending commands of its own agents
     Bridge->>Q: claim row (status: in_progress)
     Bridge->>CLI: run in agent.local_project_path,<br/>instruction as the prompt
+    opt needs approval
+        CLI-->>Bridge: question
+        Bridge->>Web: question in its devices row
+        You->>Web: allow once or deny
+        Web->>Bridge: run_signals row, read within about 10 s
+    end
     CLI-->>Bridge: stdout / result
     Bridge->>Q: write status: done/failed + result
     Web->>Q: read result, show it in the UI
@@ -88,8 +95,7 @@ sequenceDiagram
 
 Running it day to day means:
 
-- It needs the **same Google Sheets credentials** as `packages/db` (it depends only on `@pcc/db`
-  + `@pcc/types`, never on `apps/web`) — no separate credential set.
+- It needs the **same Google Sheets credentials** as `packages/db` (it never depends on `apps/web`) — no separate credential set.
 - It must be **kept running continuously** for agent execution to work at all — if it's not
   running, commands stay `pending`. The README describes the `launchd` setup that was chosen.
 
@@ -189,8 +195,10 @@ backend does not call it either.
 | Installable app with offline copy | Built | `public/sw.js`, `lib/offline.ts` |
 | Widget API, iOS and Android widgets | API built and tested. Use on real phones: unknown | `api/widget/**`, `apps/ios`, `apps/android` |
 | Agent messages from the portal | Built: message route, queue, result polling, daemon. In use: unknown | `api/agents/[id]/message`, `apps/agent-bridge` |
-| Several computers, agent status, blocked actions | Built 2026-12-29. Not yet run against the production sheet | `apps/agent-bridge`, `lib/devices.ts`, `api/devices` |
-| Approving a blocked action from the portal | Not built | `Tasks/_plans/PCC-multi-agent-desktop-audit.md` |
+| Several computers, agent status, parallel agents | Built 2026-12-29. Not yet run against the production sheet | `apps/agent-bridge`, `lib/devices.ts`, `api/devices` |
+| Allow, deny or stop an agent from the portal | Built 2026-12-29. Not yet run against the production sheet | `api/run-signals`, `apps/agent-bridge/src/runtime.ts` |
+| Live agent output | On the computer only: `pnpm --filter @pcc/agent-bridge watch` | `packages/protocol`, `packages/local-db` |
+| Desktop app | Not built, phase 2 | `Tasks/_plans/PCC-multi-agent-desktop-audit.md` |
 | Remote terminal | Not built, design only | `Tasks/agent-bridge.md` §7 |
 | Render and Vercel tokens typed in Settings | Saved but never read. The code uses environment variables | `lib/env.ts` |
 | Alerts | Not built | |
@@ -203,7 +211,7 @@ backend does not call it either.
 | Backend status and failure streak | `projects`, `ping_logs` | Fix or wake a service |
 | Success rate, average response, 14 days, timeouts left out of the average | `ping_logs` | Move or upgrade hosting |
 | Frontend live | Live check from the dashboard | Fix a site |
-| Computer online (seen in the last 90 s), agent running or needs you | `devices` tab, written by each bridge | Answer an agent, start a bridge |
+| Computer online (seen in the last 90 s), agent running, waiting for an answer or needs you | `devices` tab, written by each bridge | Answer an agent, start a bridge |
 | Portfolio status, health, milestone, blocker | `portfolio` tab, entered by the owner or the daily update. The page shows the date of each | Continue, improve, pause or stop |
 | Portfolio priority, decision, decision due | `portfolio` tab, entered by the owner only, with a review date | Continue, improve, pause or stop |
 

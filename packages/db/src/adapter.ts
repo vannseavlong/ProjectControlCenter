@@ -6,6 +6,7 @@ import commandQueueSchema from "../schemas/admin/command_queue";
 import settingsSchema from "../schemas/admin/settings";
 import portfolioSchema from "../schemas/admin/portfolio";
 import devicesSchema from "../schemas/admin/devices";
+import runSignalsSchema from "../schemas/admin/run_signals";
 
 let adapter: SheetAdapter | undefined;
 
@@ -40,6 +41,7 @@ function buildAdapter(): SheetAdapter {
     settingsSchema,
     portfolioSchema,
     devicesSchema,
+    runSignalsSchema,
   ]);
 
   return instance;
@@ -62,6 +64,14 @@ export const getAdminSheetId = (): string => requireEnv("ADMIN_SHEET_ID");
  */
 export function dropPendingReads(tableName: string): void {
   getAdapter().getClient().invalidateCache(requireEnv("ADMIN_SHEET_ID"), tableName);
+}
+
+/**
+ * Reads several tabs with one request instead of one each, for the reads that follow within the cache's
+ * 2 s. Never fails: a tab that can't be read makes its own read fail, with an error callers know.
+ */
+export async function prefetchTabs(tableNames: string[]): Promise<void> {
+  await getAdminContext().prefetch(tableNames).catch(() => {});
 }
 
 /** Sheet-DB context bound to the single `admin` actor this portal uses. */

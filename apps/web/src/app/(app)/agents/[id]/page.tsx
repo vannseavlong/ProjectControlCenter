@@ -11,6 +11,7 @@ import { useNow } from "@/hooks/useNow";
 import { useProjects } from "@/hooks/useProjects";
 import { agentWorkState, lastActive } from "@/lib/devices";
 import { formatRelativeTime } from "@/lib/format";
+import { AgentRunCard } from "@/components/AgentRunCard";
 import { EditAgentDialog } from "@/components/EditAgentDialog";
 
 const STATUS_BADGE: Record<AgentStatus, "default" | "secondary" | "destructive"> = {
@@ -80,6 +81,8 @@ export default function AgentDetailPage() {
               </Button>
             </div>
           </Card>
+
+          <AgentRunCard key={agent._id} agent={agent} devices={devices} now={now} />
 
           <Card className="space-y-2">
             <h2 className="text-sm font-semibold text-foreground">Brief</h2>

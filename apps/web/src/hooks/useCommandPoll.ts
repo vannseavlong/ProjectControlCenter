@@ -1,79 +1,111 @@
 "use client";
 
 import { useCallback, useEffect, useRef } from "react";
-import type { Command } from "@pcc/types";
+import { useQueryClient } from "@tanstack/react-query";
+import type { Command, CommandStatus } from "@pcc/types";
+import { DEVICES_KEY } from "@/hooks/useDevices";
 import { api } from "@/lib/api-client";
-
-/**
- * How often to check `GET /api/commands/:id` while a command is still `pending`/`in_progress`.
- * 3s feels responsive without hammering the API for something that can legitimately take minutes.
- */
-const POLL_INTERVAL_MS = 3_000;
-
-/**
- * Give up after ~11 minutes of polling (220 attempts * 3s) — a small buffer past the
- * agent-bridge daemon's 10-minute default command timeout (`AGENT_BRIDGE_COMMAND_TIMEOUT_MS`), so
- * a command that legitimately times out server-side and gets marked "failed" is still caught by
- * this window before the UI gives up on its own. Past that point something's stuck queue-side
- * (daemon not running, etc.) and polling forever would just spin silently — better to hand
- * control back to the user with a clear "still running" message than never resolve.
- */
-const MAX_POLL_ATTEMPTS = 220;
+import { GIVE_UP_MS, MAX_FAILING_MS, WORK_CHECK_MS, nextCheckMs } from "@/lib/command-poll";
+import { isWorkingNow } from "@/lib/devices";
 
 export type CommandOutcome =
   | { kind: "done"; command: Command }
   | { kind: "failed"; command: Command }
-  | { kind: "timeout" }
-  | { kind: "error"; message: string };
+  | { kind: "timeout"; status: CommandStatus }
+  | { kind: "error"; message: string }
+  /** Another poll took over, or the page moved on. The command itself goes on. */
+  | { kind: "cancelled" };
 
 /**
- * Polls `GET /api/commands/:id` on an interval until it reaches a terminal status (`done` /
- * `failed`), the give-up cutoff is hit, or a request errors out. Only one poll runs at a time —
- * starting a new one (or unmounting) clears any interval already in flight, so callers don't need
- * to manage cleanup themselves.
+ * Checks `GET /api/commands/:id` until the command is `done` or `failed`, or there is no point in
+ * going on. Only one poll runs at a time: starting a new one, or unmounting, cancels the last.
  */
 export function useCommandPoll() {
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const queryClient = useQueryClient();
+  const cancelRef = useRef<(() => void) | null>(null);
 
   const cancel = useCallback(() => {
-    if (intervalRef.current !== null) {
-      clearInterval(intervalRef.current);
-      intervalRef.current = null;
-    }
+    cancelRef.current?.();
+    cancelRef.current = null;
   }, []);
 
-  // Belt-and-suspenders: also clear on unmount so a poll never outlives its component.
-  useEffect(() => cancel, [cancel]);
+  // A message can still be on its way when the page closes. Nothing could cancel a poll started then.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      cancel();
+    };
+  }, [cancel]);
 
   const poll = useCallback(
-    (commandId: string) =>
+    (commandId: string, agentId: string) =>
       new Promise<CommandOutcome>((resolve) => {
         cancel();
-        let attempts = 0;
-        intervalRef.current = setInterval(() => {
-          attempts += 1;
-          api.commands
-            .get(commandId)
-            .then(({ command }) => {
-              if (command.status === "done") {
-                cancel();
-                resolve({ kind: "done", command });
-              } else if (command.status === "failed") {
-                cancel();
-                resolve({ kind: "failed", command });
-              } else if (attempts >= MAX_POLL_ATTEMPTS) {
-                cancel();
-                resolve({ kind: "timeout" });
+        if (!mounted.current) return resolve({ kind: "cancelled" });
+        let timer: ReturnType<typeof setTimeout>;
+        let settled = false;
+        const startedAt = Date.now();
+        let nextWorkCheckAt = startedAt + GIVE_UP_MS;
+        let failingSince: number | null = null;
+        let lastCheck = false;
+        let checksInProgress = 0;
+
+        const finish = (outcome: CommandOutcome) => {
+          settled = true;
+          clearTimeout(timer);
+          resolve(outcome);
+        };
+        cancelRef.current = () => finish({ kind: "cancelled" });
+
+        const schedule = () => {
+          timer = setTimeout(() => void check(), nextCheckMs(Date.now() - startedAt, failingSince !== null));
+        };
+
+        // Not from the cache: a hidden tab stops refreshing it.
+        const isAgentWorking = async () => {
+          const { devices } = await queryClient.fetchQuery({ queryKey: DEVICES_KEY, queryFn: api.devices.list, staleTime: 0 });
+          return isWorkingNow(agentId, devices, Date.now());
+        };
+
+        const refreshDevices = () => void queryClient.invalidateQueries({ queryKey: DEVICES_KEY });
+
+        async function check() {
+          try {
+            const { command } = await api.commands.get(commandId);
+            if (settled) return;
+            if (command.status === "done" || command.status === "failed") {
+              refreshDevices();
+              return finish({ kind: command.status, command });
+            }
+            // The second time, because the computer reports the run a moment after it takes the command.
+            if (command.status === "in_progress" && ++checksInProgress === 2) refreshDevices();
+            if (Date.now() >= nextWorkCheckAt) {
+              // A question to the owner can stay open for hours, so time alone doesn't end this.
+              if (await isAgentWorking()) {
+                lastCheck = false;
+                nextWorkCheckAt = Date.now() + WORK_CHECK_MS;
+              } else if (lastCheck) {
+                return finish({ kind: "timeout", status: command.status });
+              } else {
+                lastCheck = true; // It may have finished between the two reads, so look once more.
               }
-              // else: still "pending"/"in_progress" — keep polling
-            })
-            .catch((error: unknown) => {
-              cancel();
-              resolve({ kind: "error", message: error instanceof Error ? error.message : "Failed to check command status" });
-            });
-        }, POLL_INTERVAL_MS);
+            }
+            failingSince = null;
+          } catch (error) {
+            if (settled) return;
+            failingSince ??= Date.now();
+            if (Date.now() - failingSince >= MAX_FAILING_MS) {
+              return finish({ kind: "error", message: error instanceof Error ? error.message : "Failed to check command status" });
+            }
+          }
+          if (!settled) schedule();
+        }
+
+        schedule();
       }),
-    [cancel],
+    [cancel, queryClient],
   );
 
   return { poll, cancel };

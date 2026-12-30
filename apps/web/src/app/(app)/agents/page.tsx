@@ -15,13 +15,14 @@ import {
   EmptyState,
   Skeleton,
   StatusDot,
+  cn,
 } from "@pcc/ui";
 import type { Agent, AgentStatus, Device } from "@pcc/types";
 import { useAgents, useDeleteAgent, useUpdateAgentStatus } from "@/hooks/useAgents";
 import { useDevices, useWaitingMessages } from "@/hooks/useDevices";
 import { useNow } from "@/hooks/useNow";
 import { useProjects } from "@/hooks/useProjects";
-import { agentWorkState, lastActive } from "@/lib/devices";
+import { agentWorkState, currentRun, lastActive } from "@/lib/devices";
 import { formatRelativeTime } from "@/lib/format";
 import { CreateAgentDialog } from "@/components/CreateAgentDialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -53,11 +54,13 @@ interface AgentCardProps {
 
 function AgentCard({ agent, projectName, devices, waiting, now }: AgentCardProps) {
   const work = agentWorkState(agent, devices, now);
+  const run = currentRun(agent, devices, now);
+  const needsAnswer = run?.online && run.activity.state === "waiting";
   const updateStatus = useUpdateAgentStatus();
   const deleteAgent = useDeleteAgent();
 
   return (
-    <Card className="flex flex-col gap-3">
+    <Card className={cn("flex flex-col gap-3", needsAnswer && "border-status-sleeping/60")}>
       <div className="flex items-start justify-between gap-2">
         <Link href={`/agents/${agent._id}`} className="flex items-center gap-3">
           <Avatar>
@@ -129,9 +132,16 @@ function AgentCard({ agent, projectName, devices, waiting, now }: AgentCardProps
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <StatusDot tone={work.tone} label={work.label} />
-        {waiting > 0 ? <Badge variant="secondary">{waiting} waiting</Badge> : null}
+        {waiting > 0 ? <Badge variant="secondary">{waiting} queued</Badge> : null}
         {agent.full_access ? <Badge variant="outline">Full access</Badge> : null}
       </div>
+      {needsAnswer ? (
+        <Button asChild variant="secondary" className="min-h-11 sm:min-h-9">
+          <Link href={`/agents/${agent._id}`} aria-label={`See what ${agent.agent_name} asks`}>
+            See what it asks
+          </Link>
+        </Button>
+      ) : null}
       <div className="flex items-center justify-between">
         <Badge variant={STATUS_BADGE[agent.status]}>{agent.status}</Badge>
         <span className="font-mono text-xs text-muted-foreground">{formatRelativeTime(lastActive(agent, devices), now)}</span>
