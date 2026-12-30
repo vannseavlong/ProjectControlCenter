@@ -434,6 +434,9 @@ async function projectWithCopy() {
   const shop = folder("shop");
   const git = (cwd: string, ...args: string[]) => spawnSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.com", ...args], { cwd });
   git(shop, "init", "-q", "-b", "main");
+  // For the merge by the runtime, on a computer without a git name.
+  git(shop, "config", "user.name", "T");
+  git(shop, "config", "user.email", "t@example.com");
   for (const path of ["web", "api"]) {
     mkdirSync(join(shop, path));
     writeFileSync(join(shop, path, "x"), "x");

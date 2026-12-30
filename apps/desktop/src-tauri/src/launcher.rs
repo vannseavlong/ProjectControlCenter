@@ -6,6 +6,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread;
 use tauri::{path::BaseDirectory, AppHandle, Manager};
@@ -53,6 +54,10 @@ pub async fn start_runtime(app: AppHandle) -> Result<(), String> {
         app.path().resolve(format!("runtime/{name}"), BaseDirectory::Resource).map_err(|err| err.to_string())
     };
     let (node, bridge) = (bundled("node")?, bundled("bridge.mjs")?);
+    // macOS runs a download from a temporary copy until it was moved. That copy goes away with the app, the runtime stays.
+    if [&node, &bridge].iter().any(|path| is_temporary(path)) {
+        return Err("Drag the app to Applications first, then open it from there.".into());
+    }
     let log = open_log().map_err(|err| format!("Could not open the log file: {err}"))?;
     let errors = log.try_clone().map_err(|err| err.to_string())?;
 
@@ -81,6 +86,11 @@ pub async fn start_runtime(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Also when it was opened inside the disk image.
+fn is_temporary(path: &Path) -> bool {
+    path.to_string_lossy().starts_with("/Volumes/Project Control Center") || path.components().any(|part| part.as_os_str() == "AppTranslocation")
+}
+
 /// The variables Claude Code gives to the programs it starts.
 pub fn agent_variables() -> impl Iterator<Item = OsString> {
     std::env::vars_os()
@@ -102,4 +112,16 @@ fn open_log() -> std::io::Result<File> {
         fs::rename(&path, path.with_extension("old.log"))?;
     }
     OpenOptions::new().create(true).append(true).mode(0o600).open(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knows_a_place_that_goes_away() {
+        assert!(is_temporary(Path::new("/private/var/folders/x/T/AppTranslocation/1-2/d/A.app/Contents/Resources/runtime/node")));
+        assert!(is_temporary(Path::new("/Volumes/Project Control Center/A.app/Contents/Resources/runtime/node")));
+        assert!(!is_temporary(Path::new("/Applications/A.app/Contents/Resources/runtime/node")));
+    }
 }

@@ -51,6 +51,10 @@ export function StartRuntime() {
               mkdir -p &quot;{info.env_file.replace(/\/[^/]*$/, "")}&quot; && cp apps/agent-bridge/.env &quot;{info.env_file}&quot; && chmod 600 &quot;
               {info.env_file}&quot;
             </pre>
+            <p className="text-muted-foreground">
+              No project folder on this Mac? Copy {info.env_file} from a Mac where the app already works to the same place here, for example with
+              AirDrop. It holds the keys to your Google Sheet, so don&apos;t send it by chat or email.
+            </p>
           </div>
         ) : null}
         <Button disabled={!info?.has_env_file || (started && !slow)} onClick={() => void start()}>

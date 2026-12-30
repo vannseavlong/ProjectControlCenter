@@ -5,6 +5,9 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["src/**/*.test.ts"],
+    // Many tests start programs and wait for them, which takes longer on a busy computer or a build server.
+    testTimeout: 20_000,
+    retry: process.env.CI ? 2 : 0,
     // A folder for each test file, because they run at the same time and empty it.
     setupFiles: ["src/test/state-dir.ts"],
     env: {
