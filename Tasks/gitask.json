@@ -1,0 +1,21 @@
+{
+  "people": [
+    {
+      "id": "longcelot",
+      "name": "LONGCELOT"
+    },
+    {
+      "id": "snlrlong",
+      "name": "SNLRLONG"
+    },
+    {
+      "id": "claude",
+      "name": "Claude"
+    },
+    {
+      "id": "vann-seavlong",
+      "name": "VANN Seavlong",
+      "github": "vannseavlong"
+    }
+  ]
+}
