@@ -1,5 +1,15 @@
 import type { AgentEvent, Decision } from "@pcc/protocol";
 
+/** Something the agent can call in this program. */
+export interface TurnTool {
+  name: string;
+  description: string;
+  /** JSON Schema of the input. The vendor does not promise to keep to it, so check. */
+  schema: Record<string, unknown>;
+  /** Returns what the agent reads. What it throws is shown to the agent as an error it can correct. */
+  run(input: Record<string, unknown>): Promise<string>;
+}
+
 export interface TurnOptions {
   cwd: string;
   prompt: string;
@@ -7,6 +17,13 @@ export interface TurnOptions {
   resumeSessionId?: string;
   /** True: every tool runs without asking, so `onApproval` is never called. */
   fullAccess: boolean;
+  /** The agent can read the project and call `tools`, but change nothing. */
+  readOnly?: boolean;
+  /** Files and folders its commands must not change. Its commands are then in the sandbox in any case. */
+  protect?: string[];
+  tools?: TurnTool[];
+  /** Upper limit for one turn, at the vendor's list prices. */
+  budgetUsd?: number;
   /** Working time allowed. Time spent waiting for an approval does not count. */
   timeoutMs: number;
   /** Called before each launch, so the session is known even if the turn never finishes. */

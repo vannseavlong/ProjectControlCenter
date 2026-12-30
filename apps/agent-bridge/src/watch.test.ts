@@ -6,7 +6,7 @@ const run: Run = {
   id: "r1",
   agent_id: "a1",
   agent_name: "Ada",
-  command_id: null,
+  command_id: null, goal_id: null, task_id: null,
   instruction: "fix it",
   cwd: "/work",
   session_id: null,

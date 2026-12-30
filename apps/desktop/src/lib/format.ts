@@ -1,4 +1,4 @@
-import type { AgentEvent, Run } from "@pcc/protocol";
+import type { AgentEvent, Goal, Run, Task } from "@pcc/protocol";
 import type { StatusDotTone } from "@pcc/ui";
 import type { AgentState } from "./state";
 
@@ -39,6 +39,55 @@ export const RUN_LABEL: Record<Run["status"], string> = {
   stopped: "Stopped",
   interrupted: "Interrupted",
 };
+
+export const GOAL_LABEL: Record<Goal["status"], string> = {
+  planning: "Planning",
+  proposed: "Needs your decision",
+  running: "Working",
+  paused: "Paused",
+  review: "Ready for your review",
+  done: "Merged",
+  cancelled: "Cancelled",
+};
+
+export const GOAL_TONE: Record<Goal["status"], StatusDotTone> = {
+  planning: "up",
+  proposed: "sleeping",
+  running: "up",
+  paused: "sleeping",
+  review: "sleeping",
+  done: "unknown",
+  cancelled: "unknown",
+};
+
+export const TASK_LABEL: Record<Task["status"], string> = {
+  draft: "Proposed",
+  ready: "Waits its turn",
+  running: "Working",
+  review: "In review",
+  done: "Accepted",
+  stopped: "Needs you",
+  cancelled: "Cancelled",
+};
+
+export const TASK_TONE: Record<Task["status"], StatusDotTone> = {
+  draft: "unknown",
+  ready: "unknown",
+  running: "up",
+  review: "sleeping",
+  done: "up",
+  stopped: "down",
+  cancelled: "unknown",
+};
+
+const GOAL_TOOLS: Record<string, string> = {
+  mcp__pcc__propose_tasks: "Proposes tasks",
+  mcp__pcc__accept_task: "Accepts a task",
+  mcp__pcc__request_changes: "Asks for changes",
+};
+
+/** The manager's own tools get a sentence, all others keep their name. */
+export const toolLabel = (tool: string): string => GOAL_TOOLS[tool] ?? tool;
 
 const WINDOW_LABEL: Record<string, string> = { five_hour: "5-hour", seven_day: "Weekly" };
 

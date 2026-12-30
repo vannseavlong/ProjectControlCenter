@@ -1,14 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { AgentEvent, Approval, ApprovalStatus, Run, Worktree } from "@pcc/protocol";
+import type { AgentEvent, Approval, ApprovalStatus, Goal, Run, Worktree } from "@pcc/protocol";
 import Database from "better-sqlite3";
 import { backUp } from "./backup";
 import { LATEST, migrate } from "./migrations";
 import type { LocalDb, Outcome, ProcessRecord } from "./types";
 
 const RUN =
-  "id, agent_id, agent_name, command_id, instruction, cwd, session_id, status, result, started_at, ended_at";
+  "id, agent_id, agent_name, command_id, goal_id, task_id, instruction, cwd, session_id, status, result, started_at, ended_at";
 const APPROVAL = "id, run_id, agent_id, tool, detail, status, created_at, answered_at";
 
 const now = () => new Date().toISOString();
@@ -52,7 +52,7 @@ export function openLocalDb(path: string): LocalDb {
   );
   const selectApproval = db.prepare<[string], Approval>(`SELECT ${APPROVAL} FROM approvals WHERE id = ?`);
   const insertRun = db.prepare<[Run]>(
-    `INSERT INTO runs (${RUN}) VALUES (@id, @agent_id, @agent_name, @command_id, @instruction, @cwd,
+    `INSERT INTO runs (${RUN}) VALUES (@id, @agent_id, @agent_name, @command_id, @goal_id, @task_id, @instruction, @cwd,
        @session_id, @status, @result, @started_at, @ended_at)`,
   );
   const updateSession = db.prepare<[string, string]>(
@@ -110,6 +110,12 @@ export function openLocalDb(path: string): LocalDb {
   );
   const removeWorktree = db.prepare<[string]>("DELETE FROM worktrees WHERE agent_id = ?");
 
+  const selectGoal = db.prepare<[string], { goal: string }>("SELECT goal FROM goals WHERE id = ?");
+  const selectGoals = db.prepare<[], { goal: string }>("SELECT goal FROM goals ORDER BY n DESC");
+  const upsertGoal = db.prepare<[string, string]>(
+    "INSERT INTO goals (id, goal) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET goal = excluded.goal",
+  );
+
   function existingRun(id: string): Run {
     const run = selectRun.get(id);
     if (!run) throw new Error(`There is no run ${id}`);
@@ -150,6 +156,8 @@ export function openLocalDb(path: string): LocalDb {
         agent_id: input.agent_id,
         agent_name: input.agent_name,
         command_id: input.command_id,
+        goal_id: input.goal_id ?? null,
+        task_id: input.task_id ?? null,
         instruction: input.instruction,
         cwd: input.cwd,
         session_id: null,
@@ -217,6 +225,13 @@ export function openLocalDb(path: string): LocalDb {
     getWorktree: (agentId) => selectWorktree.get(agentId) ?? null,
     createWorktree: (worktree) => void insertWorktree.run(worktree),
     deleteWorktree: (agentId) => void removeWorktree.run(agentId),
+
+    getGoal(id) {
+      const row = selectGoal.get(id);
+      return row ? (JSON.parse(row.goal) as Goal) : null;
+    },
+    saveGoal: (goal) => void upsertGoal.run(goal.id, JSON.stringify(goal)),
+    listGoals: () => selectGoals.all().map(({ goal }) => JSON.parse(goal) as Goal),
 
     saveOutcome: (outcome) => void upsertOutcome.run(outcome),
     listOutcomes: () => selectOutcomes.all(),

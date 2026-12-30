@@ -9,6 +9,21 @@ import { readLines, startLocalApi, type LocalApi } from "./local-api";
 const handlers = {
   status: vi.fn<RuntimeHandlers["status"]>(),
   "agents.list": vi.fn<RuntimeHandlers["agents.list"]>(),
+  "goals.list": vi.fn<RuntimeHandlers["goals.list"]>(),
+  "goals.create": vi.fn<RuntimeHandlers["goals.create"]>(),
+  "goals.start": vi.fn<RuntimeHandlers["goals.start"]>(),
+  "goals.drop": vi.fn<RuntimeHandlers["goals.drop"]>(),
+  "goals.message": vi.fn<RuntimeHandlers["goals.message"]>(),
+  "goals.pause": vi.fn<RuntimeHandlers["goals.pause"]>(),
+  "goals.resume": vi.fn<RuntimeHandlers["goals.resume"]>(),
+  "goals.cancel": vi.fn<RuntimeHandlers["goals.cancel"]>(),
+  "goals.update": vi.fn<RuntimeHandlers["goals.update"]>(),
+  "goals.merge": vi.fn<RuntimeHandlers["goals.merge"]>(),
+  "goals.changes": vi.fn<RuntimeHandlers["goals.changes"]>(),
+  "goals.diff": vi.fn<RuntimeHandlers["goals.diff"]>(),
+  "tasks.retry": vi.fn<RuntimeHandlers["tasks.retry"]>(),
+  "tasks.accept": vi.fn<RuntimeHandlers["tasks.accept"]>(),
+  "stop_all": vi.fn<RuntimeHandlers["stop_all"]>(),
   "worktrees.create": vi.fn<RuntimeHandlers["worktrees.create"]>(),
   "worktrees.remove": vi.fn<RuntimeHandlers["worktrees.remove"]>(),
   "worktrees.commit": vi.fn<RuntimeHandlers["worktrees.commit"]>(),
@@ -229,7 +244,7 @@ describe("socket", () => {
     expect(client.received).toEqual([{ id: 1, result: true }, { event: record("last") }]);
     expect(handlers["runs.stop"]).not.toHaveBeenCalled();
     // For afterEach.
-    api = { publish: () => {}, close: () => Promise.resolve() };
+    api = { publish: () => {}, publishGoal: () => {}, close: () => Promise.resolve() };
     await new Promise<void>((resolve) => {
       const free = createServer().listen(path, () => free.close(() => resolve()));
     });

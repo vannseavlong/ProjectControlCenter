@@ -5,8 +5,8 @@ import { promisify } from "node:util";
 import type { AgentEvent, Decision } from "@pcc/protocol";
 import { config } from "./config";
 import { logger } from "./logger";
-import { agentEnv, agentSettings } from "./sandbox";
-import type { Provider, Turn, TurnOptions, TurnResult } from "./provider";
+import { agentEnv, agentSettings, TOOL_SERVER } from "./sandbox";
+import type { Provider, Turn, TurnOptions, TurnResult, TurnTool } from "./provider";
 
 /*
  * One turn of Claude Code over its stream-json protocol. Checked against the real CLI, 2.1.358:
@@ -14,6 +14,8 @@ import type { Provider, Turn, TurnOptions, TurnResult } from "./provider";
  * - `can_use_tool` asks for approval and waits for as long as it takes. Several can be open at once.
  * - `interrupt` ends the turn with an error result and leaves a session that can be resumed. A request that
  *   was open is withdrawn, but still listed in `permission_denials`.
+ * - A server of type `sdk` in `--mcp-config` is this program: its requests arrive as `mcp_message`. It has to be named
+ *   in an `initialize` request, and the prompt has to wait for the answer to that.
  * - `--resume` with an unknown id gives only an error result with `startup_failure_reason`.
  */
 
@@ -21,6 +23,7 @@ type Json = Record<string, unknown>;
 type EndReason = "stopped" | "timeout";
 type LaunchResult = TurnResult & { sessionMissing: boolean };
 
+const INITIALIZE = "initialize";
 const PREVIEW_LENGTH = 2_000;
 const DENIED_LENGTH = 300;
 const NEEDED_FLAGS = [
@@ -113,7 +116,7 @@ class Launch {
     private readonly options: TurnOptions,
     private readonly sessionArgs: string[],
   ) {
-    this.child = spawn(config.claudeBin, cliArgs(options.fullAccess, sessionArgs), {
+    this.child = spawn(config.claudeBin, cliArgs(options, sessionArgs), {
       cwd: options.cwd,
       env: agentEnv(),
       stdio: "pipe",
@@ -128,9 +131,16 @@ class Launch {
     if (pid === undefined) return;
     keepAwake(pid);
     safely("onProcess", () => options.onProcess(pid));
+    if (options.tools) {
+      const request = { subtype: "initialize", sdkMcpServers: [TOOL_SERVER] };
+      this.send({ type: "control_request", request_id: INITIALIZE, request });
+    } else this.sendPrompt();
+  }
+
+  private sendPrompt(): void {
     this.send({
       type: "user",
-      message: { role: "user", content: options.prompt },
+      message: { role: "user", content: this.options.prompt },
       parent_tool_use_id: null,
       session_id: "",
     });
@@ -226,6 +236,9 @@ class Launch {
       case "control_request":
         this.turnBegan = true;
         return this.readControlRequest(message);
+      case "control_response":
+        if (record(message.response).request_id === INITIALIZE) this.sendPrompt();
+        return;
       case "control_cancel_request":
         return this.withdraw(message.request_id);
       case "result":
@@ -245,6 +258,12 @@ class Launch {
     const requestId = message.request_id;
     if (typeof requestId !== "string" || this.open.has(requestId)) return;
     const request = record(message.request);
+    if (request.subtype === "mcp_message" && this.options.tools) {
+      void this.callTool(record(request.message), this.options.tools).then((mcp_response) =>
+        this.reply(requestId, { mcp_response }),
+      );
+      return;
+    }
     if (request.subtype !== "can_use_tool") {
       const error = `not supported: ${String(request.subtype)}`;
       this.send({ type: "control_response", response: { subtype: "error", request_id: requestId, error } });
@@ -259,6 +278,33 @@ class Launch {
       this.reply(requestId, { behavior: "allow", updatedInput: input });
     } else {
       this.ask(requestId, { tool, input, toolUseId: request.tool_use_id });
+    }
+  }
+
+  /** Answers one message of the Model Context Protocol. Never rejects. */
+  private async callTool(message: Json, tools: TurnTool[]): Promise<Json> {
+    const params = record(message.params);
+    const answer = (result: Json) => ({ jsonrpc: "2.0", id: message.id ?? 0, result });
+    switch (message.method) {
+      case "initialize": {
+        const serverInfo = { name: TOOL_SERVER, version: "1" };
+        return answer({ protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo });
+      }
+      case "tools/list":
+        return answer({ tools: tools.map(({ name, description, schema }) => ({ name, description, inputSchema: schema })) });
+      case "tools/call": {
+        const tool = tools.find(({ name }) => name === params.name);
+        const text = (value: string, isError: boolean) => answer({ content: [{ type: "text", text: value }], isError });
+        try {
+          if (!tool) throw new Error("There is no such tool.");
+          if (this.endReason || this.result || this.exited) throw new Error("The turn is over.");
+          return text(await tool.run(record(params.arguments)), false);
+        } catch (err) {
+          return text(err instanceof Error ? err.message : String(err), true);
+        }
+      }
+      default:
+        return answer({});
     }
   }
 
@@ -396,16 +442,21 @@ class WorkClock {
   }
 }
 
-function cliArgs(fullAccess: boolean, sessionArgs: string[]): string[] {
+function cliArgs(options: TurnOptions, sessionArgs: string[]): string[] {
+  const { cwd, fullAccess, readOnly = false, protect, tools, budgetUsd } = options;
+  const settings = agentSettings({ cwd, readOnly, protect, hasTools: !!tools });
+  const servers = { mcpServers: { [TOOL_SERVER]: { type: "sdk", name: TOOL_SERVER } } };
   const permissionArgs = fullAccess
     ? ["--permission-mode", "bypassPermissions"]
-    : ["--permission-mode", "acceptEdits", "--permission-prompt-tool", "stdio", "--settings", agentSettings()];
+    : ["--permission-mode", "acceptEdits", "--permission-prompt-tool", "stdio", "--settings", settings];
   return [
     "-p",
     ...["--input-format", "stream-json", "--output-format", "stream-json"],
     ...["--verbose", "--include-partial-messages"],
     // Its question would arrive as an approval, and "allow" is no answer. Without it the agent asks in its reply.
-    ...["--disallowedTools", "AskUserQuestion"],
+    ...["--disallowedTools", ["AskUserQuestion", ...(readOnly ? ["Edit", "Write", "NotebookEdit"] : [])].join(",")],
+    ...(tools ? ["--mcp-config", JSON.stringify(servers)] : []),
+    ...(budgetUsd ? ["--max-budget-usd", String(budgetUsd)] : []),
     ...permissionArgs,
     ...sessionArgs,
   ];

@@ -7,7 +7,7 @@ import { revealHidden } from "./untrusted-text";
 const SETTLE_MS = 1_000;
 
 /** Text written by an agent, exactly as it is. The override keeps right-to-left letters from reordering a command. */
-function UntrustedText({ text }: { text: string }) {
+export function UntrustedText({ text }: { text: string }) {
   return (
     <span dir="ltr" className="[unicode-bidi:bidi-override]">
       {revealHidden(text).map((part, index) =>

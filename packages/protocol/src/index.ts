@@ -4,7 +4,7 @@
  */
 
 /** Goes up when a client needs something an older runtime does not have. Runtimes before 2 don't report it. */
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 /** `interrupted`: the runtime itself went away. */
 export type EndedStatus = "done" | "failed" | "stopped" | "interrupted";
@@ -17,6 +17,9 @@ export interface Run {
   agent_name: string;
   /** Set when the message came through the portal. */
   command_id: string | null;
+  /** Set when it is part of a goal. Without a task it is the manager's own work. */
+  goal_id: string | null;
+  task_id: string | null;
   instruction: string;
   cwd: string;
   session_id: string | null;
@@ -82,10 +85,73 @@ export interface AgentInfo {
   worktree: Worktree | null;
 }
 
-/** An agent's own copy of a project: a Git worktree on a branch of its own. */
-export interface Worktree {
+/**
+ * `planning`: the manager works on the plan. `proposed`: tasks wait for the owner's yes. `paused`: starts nothing
+ * new, `note` says why. `review`: every task is over, the owner merges. */
+export type GoalStatus = "planning" | "proposed" | "running" | "paused" | "review" | "done" | "cancelled";
+/** `draft`: proposed. `review`: the manager has to look at it. `stopped`: needs the owner, `note` says why. */
+export type TaskStatus = "draft" | "ready" | "running" | "review" | "done" | "stopped" | "cancelled";
+
+export interface Task {
+  /** Unique in its goal: "T1". */
+  id: string;
+  title: string;
+  instructions: string;
   agent_id: string;
-  /** The agent's project folder when the copy was made. */
+  agent_name: string;
+  /** Tasks that must be done first. Never circular. */
+  depends_on: string[];
+  status: TaskStatus;
+  /** How often the manager sent it back. */
+  rounds: number;
+  /** What the manager wants changed, for the next run. */
+  feedback: string | null;
+  /** The agent's own account of its work. */
+  report: string | null;
+  note: string | null;
+  session_id: string | null;
+  /** Its copy, from its start until it is accepted. */
+  worktree: Worktree | null;
+  /** Last commit of its finished work. What the manager accepts must still be this. */
+  tip: string | null;
+}
+
+/** Something the owner wants done, split into tasks by a manager agent. */
+export interface Goal {
+  id: string;
+  text: string;
+  manager_id: string;
+  manager_name: string;
+  status: GoalStatus;
+  /** Names the proposed tasks. A new proposal has a new one. */
+  plan: string;
+  /** The owner said yes to the first plan. */
+  approved: boolean;
+  /** What the owner has to know or decide. */
+  note: string | null;
+  /** While paused: tasks the owner has to decide about before it can go on. */
+  waits_for: string[];
+  /** Last commit this program put on the goal's branch. Anything else there came from somewhere else. */
+  tip: string;
+  /** The manager's last words. */
+  summary: string | null;
+  /** From the owner, for the manager's next turn. */
+  message: string | null;
+  session_id: string | null;
+  /** Where accepted work comes together, on a branch of its own. Null once merged or cleared away. */
+  worktree: Worktree | null;
+  tasks: Task[];
+  /** Oldest first. */
+  log: { at: string; text: string }[];
+  created_at: string;
+  ended_at: string | null;
+}
+
+/** A copy of a project: a Git worktree on a branch of its own. */
+export interface Worktree {
+  /** The agent it belongs to, or the goal or task. */
+  agent_id: string;
+  /** The project folder when the copy was made. For a task, the goal's copy. */
   source: string;
   /** Top folder of the copy, and the folder in it that matches `source`. */
   path: string;
@@ -174,6 +240,35 @@ export interface RuntimeMethods {
   "worktrees.commit": { params: { agent_id: string; message: string }; result: true };
   /** Merges the copy's branch into `base` from `Changes`, in the project folder. On a conflict nothing changes. */
   "worktrees.merge": { params: { agent_id: string; base: string }; result: true };
+  /** Newest first. */
+  "goals.list": { params: Record<string, never>; result: Goal[] };
+  /** The manager starts to plan as soon as it is free. */
+  "goals.create": { params: { manager_id: string; text: string }; result: Goal };
+  /** The owner's yes to all proposed tasks. `plan` is what was on screen: refused when it is another one by now. */
+  "goals.start": { params: { goal_id: string; plan: string }; result: Goal };
+  /** The owner's no to tasks proposed after the first plan. The rest of the goal goes on. */
+  "goals.drop": { params: { goal_id: string; plan: string }; result: Goal };
+  /** For the manager: a change to the plan, an answer, or more work. Also ends a pause. */
+  "goals.message": { params: { goal_id: string; text: string }; result: Goal };
+  /** Tasks that run go on, nothing new starts. */
+  "goals.pause": { params: { goal_id: string }; result: Goal };
+  /** Stopped tasks run again. Refused while `waits_for` names some. */
+  "goals.resume": { params: { goal_id: string }; result: Goal };
+  /** Stops its agents and removes the copies. Branches with work that was not merged stay. */
+  "goals.cancel": { params: { goal_id: string }; result: Goal };
+  /** Adds a task that merges the base branch into the goal's work, for when it moved on. */
+  "goals.update": { params: { goal_id: string }; result: Goal };
+  /** Merges the goal's branch into `base`, in the project folder. */
+  "goals.merge": { params: { goal_id: string; base: string }; result: Goal };
+  /** Everything accepted so far, or with `task_id` the work of that task. */
+  "goals.changes": { params: { goal_id: string; task_id?: string }; result: Changes };
+  "goals.diff": { params: { goal_id: string; task_id?: string; path: string }; result: TextView };
+  /** Runs a stopped task again, in the same copy and conversation. */
+  "tasks.retry": { params: { goal_id: string; task_id: string }; result: Goal };
+  /** The owner accepts a task instead of the manager. */
+  "tasks.accept": { params: { goal_id: string; task_id: string }; result: Goal };
+  /** Stops every agent on this computer, takes back what is queued, and pauses every goal. */
+  "stop_all": { params: Record<string, never>; result: true };
   "changes.list": { params: { agent_id: string }; result: Changes };
   /** `path` as in `ChangedFile`. */
   "changes.diff": { params: { agent_id: string; path: string }; result: TextView };
@@ -198,9 +293,7 @@ export type RuntimeResponse<M extends RuntimeMethod = RuntimeMethod> =
   | { id: number; result: RuntimeMethods[M]["result"] }
   | { id: number; error: string };
 
-export interface RuntimePush {
-  event: RunEventRecord;
-}
+export type RuntimePush = { event: RunEventRecord } | { goal: Goal };
 
 /** What the runtime offers to the socket server. */
 export type RuntimeHandlers = {

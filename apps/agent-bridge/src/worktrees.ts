@@ -6,10 +6,11 @@ import { git, gitChange, gitSays, type Repo } from "./git";
 
 export const copyOf = (worktree: Worktree): Repo => ({ dir: worktree.path, gitDir: worktree.git_dir });
 
-/** Makes an agent's own copy of `folder` below `root`, on a new branch from the last commit. */
+/** Makes a copy of `folder` below `root`, on a new branch from the last commit. `kind` starts the branch's name. */
 export async function createWorktree(
   agent: { id: string; name: string; folder: string },
   root: string,
+  kind = "agent",
 ): Promise<Worktree> {
   const source: Repo = { dir: agent.folder };
   if (!existsSync(agent.folder)) throw new Error(`${agent.folder} does not exist.`);
@@ -24,7 +25,7 @@ export async function createWorktree(
 
   const top = withoutNewline(await git(source, ["rev-parse", "--show-toplevel"]));
   const project = `${basename(top)}-${createHash("sha256").update(top).digest("hex").slice(0, 8)}`;
-  const { branch, path } = await freeName(source, slug(agent.name), join(root, project));
+  const { branch, path } = await freeName(source, kind, slug(agent.name, kind), join(root, project));
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   await gitChange(source, ["worktree", "add", "--quiet", "-b", branch, path, "HEAD"]);
 
@@ -55,6 +56,10 @@ export async function baseOf({ source, base }: Worktree): Promise<string> {
   throw new Error(`The branch "${base}" no longer exists. Switch the project folder to the branch that should get this work.`);
 }
 
+/** Top of the repository that `folder` is in, or null. */
+export const topOf = (folder: string): Promise<string | null> =>
+  existsSync(folder) ? git({ dir: folder }, ["rev-parse", "--show-toplevel"]).then(withoutNewline, () => null) : Promise.resolve(null);
+
 /** Top folder of the project's repository. A merge changes files in all of it. */
 export function repositoryOf({ source, path, cwd }: Worktree): string {
   return resolve(existsSync(source) ? realpathSync.native(source) : source, relative(cwd, path));
@@ -68,7 +73,7 @@ export async function removeWorktree(worktree: Worktree): Promise<string[]> {
     if (existsSync(path)) throw new Error(`${source} does not exist, so Git can't remove the copy.`);
     return [branch];
   }
-  if (existsSync(path) && (await isDirty(copyOf(worktree)))) {
+  if (existsSync(path) && (await isDirty(worktree))) {
     throw new Error("The copy has changes that are not committed. Commit them, or undo them in the terminal, first.");
   }
   let current = branch;
@@ -92,7 +97,7 @@ export async function removeWorktree(worktree: Worktree): Promise<string[]> {
 
 export async function commitAll(worktree: Worktree, message: string): Promise<void> {
   const copy = copyOf(worktree);
-  if (!(await isDirty(copy))) throw new Error("There is nothing to commit.");
+  if (!(await isDirty(worktree))) throw new Error("There is nothing to commit.");
   await onItsBranch(worktree);
   const conflicts = await unresolved(copy);
   if (conflicts) throw new Error(`These files still have conflicts. Ask the agent to solve them first:\n${conflicts}`);
@@ -113,7 +118,7 @@ export async function mergeBack(worktree: Worktree, base: string): Promise<void>
   const { source, branch } = worktree;
   const target: Repo = { dir: repositoryOf(worktree) };
   if (!existsSync(source)) throw new Error(`${source} does not exist.`);
-  if (await isDirty(copyOf(worktree))) throw new Error("The copy has changes that are not committed. Commit them first.");
+  if (await isDirty(worktree)) throw new Error("The copy has changes that are not committed. Commit them first.");
   await onItsBranch(worktree);
   if (base !== (await baseOf(worktree))) throw new Error("The branch to merge into has changed. Look at it again first.");
   const current = (await git(target, ["branch", "--show-current"])).trim();
@@ -186,8 +191,20 @@ async function onItsBranch(worktree: Worktree): Promise<void> {
   if (current !== branch) throw new Error(`The copy is on "${current || "no branch"}" and not on "${branch}". Switch it back first.`);
 }
 
-async function isDirty(repo: Repo): Promise<boolean> {
-  return (await git(repo, ["status", "--porcelain"])).trim() !== "";
+/** The commit a copy's branch is on. */
+export const tipOf = async ({ source, branch }: Worktree): Promise<string> =>
+  (await git({ dir: source }, ["rev-parse", "--verify", `${ref(branch)}^{commit}`])).trim();
+
+/** The commits that a commit was made from. */
+export const parentsOf = async ({ source }: Worktree, commit: string): Promise<string[]> =>
+  (await git({ dir: source }, ["show", "--no-patch", "--format=%P", commit])).trim().split(" ").filter(Boolean);
+
+/** Git's folder that all copies of the project share. */
+export const sharedGitDir = ({ git_dir }: Worktree): string => dirname(dirname(git_dir));
+
+/** Whether something is not committed. */
+export async function isDirty(worktree: Worktree): Promise<boolean> {
+  return (await git(copyOf(worktree), ["status", "--porcelain"])).trim() !== "";
 }
 
 const unresolved = async (repo: Repo) => (await git(repo, ["diff", "--name-only", "--diff-filter=U"])).trim();
@@ -197,20 +214,20 @@ export const ref = (branch: string) => `refs/heads/${branch}`;
 
 const paths = (text: string) => text.split("\0").filter(Boolean);
 
-async function freeName(source: Repo, name: string, folder: string): Promise<{ branch: string; path: string }> {
+async function freeName(source: Repo, kind: string, name: string, folder: string): Promise<{ branch: string; path: string }> {
   for (let n = 1; ; n++) {
     const candidate = n === 1 ? name : `${name}-${n}`;
-    const branch = `agent/${candidate}`;
+    const branch = `${kind}/${candidate}`;
     const path = join(folder, candidate);
     const taken = existsSync(path) || (await gitSays(source, ["show-ref", "--verify", "--quiet", ref(branch)]));
     if (!taken) return { branch, path };
   }
 }
 
-/** For a branch and a folder. Names without Latin letters become "agent". */
-function slug(name: string): string {
+/** For a branch and a folder. Names without Latin letters become `fallback`. */
+function slug(name: string, fallback: string): string {
   const plain = name.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-");
-  return plain.replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "") || "agent";
+  return plain.replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "") || fallback;
 }
 
 const withoutNewline = (text: string) => text.replace(/\r?\n$/, "");

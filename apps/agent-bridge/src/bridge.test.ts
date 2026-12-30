@@ -107,7 +107,7 @@ beforeEach(async () => {
   events = [];
   db = openLocalDb(join(config.stateDir, "pcc.db"));
   presence = new Presence({ device_id: "mac", name: "mac", platform: "darwin" });
-  runtime = new Runtime({ db, provider, presence, deviceId: "mac", publish: (e) => events.push(e), onFree: () => {} });
+  runtime = new Runtime({ db, provider, presence, deviceId: "mac", publish: (e) => events.push(e), publishGoal: () => {}, onFree: () => {} });
 });
 afterEach(async () => {
   runtime.kill();
@@ -312,7 +312,7 @@ it.each(["in_progress", "pending"])("sends a result again that a late request un
   await poll();
   expect(cell("command_queue", "c1", "result")).toBe("All good.");
   setStatus("c1", status);
-  runtime = new Runtime({ db, provider, presence, deviceId: "mac", publish: () => {}, onFree: () => {} });
+  runtime = new Runtime({ db, provider, presence, deviceId: "mac", publish: () => {}, publishGoal: () => {}, onFree: () => {} });
   await poll();
   await poll();
   expect(cell("command_queue", "c1", "status")).toBe("done");
