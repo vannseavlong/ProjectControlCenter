@@ -1,51 +1,66 @@
+import { join } from "node:path";
 import { prepareDeviceTables } from "@pcc/db";
-import { killRunning, verifyClaudeCli } from "./claude-cli";
+import { openLocalDb, type LocalDb } from "@pcc/local-db";
+import { claudeProvider } from "./claude-provider";
 import { config } from "./config";
 import { acquireDeviceLock, devicePlatform, loadDeviceId } from "./device";
-import { executeCommand } from "./execute";
-import { stopLeftoverRun } from "./leftover";
+import { importStateFiles } from "./import-state";
+import { recover } from "./leftover";
+import { localApiPath, startLocalApi, type LocalApi } from "./local-api";
 import { logger } from "./logger";
-import { flushOutbox } from "./outbox";
 import { Presence } from "./presence";
-import { claimNextPending, failInterrupted } from "./queue";
+import { Runtime } from "./runtime";
 import { sheetCall } from "./sheet-call";
 
+const BACKUPS_KEPT = 7;
+const BACKUP_CHECK_MS = 60 * 60_000;
+
+let runtime: Runtime | null = null;
 let wake: (() => void) | null = null;
+let woken = false;
 let shuttingDown = false;
 let shutdownRequestedAt = 0;
 
 /**
- * Sleeps for `ms`, but resolves immediately if `interrupt()` is called while sleeping — used so
- * a SIGINT/SIGTERM during the idle poll wait doesn't leave the daemon hanging for up to a full
- * `pollIntervalMs` before it notices the shutdown request and exits.
+ * Sleeps for `ms`, or until `interrupt()`: on a shutdown request, and when an agent is done and the
+ * next message can start. An `interrupt()` during the poll before counts too.
  */
 function sleep(ms: number): Promise<void> {
+  if (woken) return Promise.resolve();
   return new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      wake = null;
-      resolve();
-    }, ms);
-    wake = () => {
+    const finish = () => {
       clearTimeout(timer);
       wake = null;
       resolve();
     };
+    const timer = setTimeout(finish, ms);
+    wake = finish;
   });
 }
 
 function interrupt(): void {
+  woken = true;
   wake?.();
 }
 
 /**
- * Everything that must work before any command is taken: a Claude CLI that can block unapproved
- * actions, and a reachable sheet with this computer registered in it.
+ * Everything that must work before any command is taken: nothing left running from last time, a
+ * Claude CLI that can ask for approval, and a reachable sheet with this computer registered in it.
  */
-async function verifyStartup(presence: Presence): Promise<void> {
-  await stopLeftoverRun();
-  await verifyClaudeCli();
-  await sheetCall(["devices", "agents"], prepareDeviceTables);
+async function verifyStartup(db: LocalDb, presence: Presence): Promise<void> {
+  await importStateFiles(db);
+  await recover(db);
+  await claudeProvider.verify();
+  await sheetCall(["devices", "agents", "run_signals"], prepareDeviceTables);
   await presence.register();
+}
+
+async function backUp(db: LocalDb): Promise<void> {
+  try {
+    await db.backup(join(config.stateDir, "backups"), BACKUPS_KEPT);
+  } catch (err) {
+    logger.warn("could not back up the local database", { error: err instanceof Error ? err.message : String(err) });
+  }
 }
 
 function requestShutdown(signal: string): void {
@@ -53,12 +68,13 @@ function requestShutdown(signal: string): void {
     // One Ctrl-C can arrive twice: from the terminal, and passed on by pnpm or tsx.
     if (Date.now() - shutdownRequestedAt < 1_000) return;
     logger.warn("second shutdown signal received, exiting immediately", { signal });
-    killRunning();
+    runtime?.kill();
     process.exit(1);
   }
   shuttingDown = true;
   shutdownRequestedAt = Date.now();
-  logger.info("shutdown requested — will finish the in-flight command (if any) and stop, not abandon it", { signal });
+  logger.info("shutdown requested — working agents may finish, waiting ones are ended", { signal });
+  runtime?.close();
   interrupt();
 }
 
@@ -81,10 +97,11 @@ async function main(): Promise<void> {
     logger.error("another agent-bridge is already running on this computer, exiting");
     process.exit(1);
   }
+  const db = openLocalDb(join(config.stateDir, "pcc.db"));
   const presence = new Presence({ device_id: deviceId, name: config.deviceName, platform: devicePlatform() });
 
   try {
-    await verifyStartup(presence);
+    await verifyStartup(db, presence);
     logger.info("startup check passed", { device_id: deviceId, device_name: config.deviceName });
   } catch (err) {
     logger.error("startup check failed, exiting", {
@@ -98,32 +115,50 @@ async function main(): Promise<void> {
     process.exit(0);
   }
 
+  let api: LocalApi | null = null;
+  runtime = new Runtime({
+    db,
+    presence,
+    deviceId,
+    provider: claudeProvider,
+    publish: (record) => api?.publish(record),
+    onFree: interrupt,
+  });
+  const running = runtime;
+  try {
+    api = await startLocalApi(localApiPath(config.stateDir, deviceId), {
+      status: () => ({
+        device_id: deviceId,
+        device_name: config.deviceName,
+        max_parallel: config.maxParallel,
+        active: running.activeRuns(),
+        approvals: db.pendingApprovals(),
+      }),
+      "runs.list": (params) => db.listRuns(params),
+      "runs.events": ({ run_id, after_seq }) => db.listEvents(run_id, after_seq),
+      "runs.stop": ({ run_id }) => running.stop(run_id),
+      "approvals.answer": ({ approval_id, decision }) => running.answer(approval_id, decision),
+    });
+  } catch (err) {
+    // The portal still works without it.
+    logger.error("could not open the local connection", { error: err instanceof Error ? err.message : String(err) });
+  }
+
+  void backUp(db);
+  const backups = setInterval(() => void backUp(db), BACKUP_CHECK_MS);
   // On its own timer, so the computer stays "online" during a long command.
   const heartbeat = setInterval(() => void presence.beat(), config.heartbeatMs);
 
   let backoffMs = config.pollIntervalMs;
   const maxBackoffMs = 60_000;
 
-  while (!shuttingDown) {
+  // While stopping it goes on until the last agent is done, so results are saved and Stop still works.
+  while (!shuttingDown || running.busy) {
+    woken = false;
     try {
-      await flushOutbox(); // First, or a finished command would count as interrupted.
-      await failInterrupted(deviceId);
-      const claimed = await claimNextPending(deviceId);
-
-      if (claimed) {
-        await executeCommand(claimed, deviceId, presence);
-        backoffMs = config.pollIntervalMs;
-        continue;
-      }
-
+      await running.poll();
       backoffMs = config.pollIntervalMs;
-      // Guards a race with requestShutdown(): if the signal arrived while claimNextPending()
-      // was still in flight, `interrupt()` already fired-and-missed (sleep()
-      // hadn't been called yet, so `wake` was still null) — without this check we'd start a
-      // fresh, un-interrupted full-length sleep right after shuttingDown flipped to true.
-      if (!shuttingDown) {
-        await sleep(config.pollIntervalMs);
-      }
+      if (!shuttingDown || running.busy) await sleep(config.pollIntervalMs);
     } catch (err) {
       // Covers Sheets' 60-reads/min quota (plan §11) and any other transient adapter error —
       // lsdb's own 2s read cache already absorbs short bursts, so this is just a fallback for
@@ -133,15 +168,18 @@ async function main(): Promise<void> {
         error: err instanceof Error ? err.message : String(err),
         backoff_ms: backoffMs,
       });
-      if (!shuttingDown) {
-        await sleep(backoffMs);
-      }
+      if (!shuttingDown || running.busy) await sleep(backoffMs);
       backoffMs = Math.min(backoffMs * 2, maxBackoffMs);
     }
   }
 
   clearInterval(heartbeat);
+  clearInterval(backups);
+  await running.idle();
+  await running.flush().catch(() => logger.warn("some results are not in the sheet yet, the next start writes them"));
   await presence.beat();
+  await api?.close();
+  db.close();
   logger.info("shutdown complete");
   process.exit(0);
 }

@@ -1,8 +1,8 @@
 import { commandQueueTable, devicesTable, isTabMissing } from "@pcc/db";
 import type { Agent, Command, Device } from "@pcc/types";
-import { isOnline } from "./devices";
+import { isOnline, isWorking } from "./devices";
 
-async function findDevice(deviceId: string): Promise<Device | null> {
+export async function findDevice(deviceId: string): Promise<Device | null> {
   try {
     return await devicesTable().findOne({ where: { device_id: deviceId } });
   } catch (err) {
@@ -15,9 +15,12 @@ export const isKnownDevice = async (deviceId: string): Promise<boolean> => (awai
 
 /** The computer that is working for this agent right now, or null. An offline one doesn't count. */
 async function workingDevice(agent: Agent, commands: Command[]): Promise<Device | null> {
-  if (!agent.device_id || !commands.some((command) => command.status === "in_progress")) return null;
+  if (!agent.device_id) return null;
   const device = await findDevice(agent.device_id);
-  return device && isOnline(device, Date.now()) ? device : null;
+  if (!device || !isOnline(device, Date.now())) return null;
+  const working =
+    commands.some((command) => command.status === "in_progress") || isWorking(device.agent_activity?.[agent._id]);
+  return working ? device : null;
 }
 
 async function closeCommands(commands: Command[], result: string): Promise<void> {
@@ -28,7 +31,10 @@ async function closeCommands(commands: Command[], result: string): Promise<void>
 
 const busy = (agent: Agent, device: Device): Problem => ({
   status: 409,
-  message: `${agent.agent_name} is working on ${device.name}. Wait until it is done.`,
+  message:
+    device.agent_activity?.[agent._id]?.state === "waiting"
+      ? `${agent.agent_name} is waiting for your answer on ${device.name}. Answer or stop it first.`
+      : `${agent.agent_name} is working on ${device.name}. Wait until it is done.`,
 });
 
 interface Problem {

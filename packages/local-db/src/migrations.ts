@@ -1,0 +1,82 @@
+import type Database from "better-sqlite3";
+
+/**
+ * Entry n brings the database from version n to n + 1. Never change one that has been released, add
+ * the next one. `n` columns keep the order of creation, which two equal times would lose.
+ */
+const MIGRATIONS = [
+  `
+  CREATE TABLE runs (
+    n INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    agent_id TEXT NOT NULL,
+    agent_name TEXT NOT NULL,
+    command_id TEXT,
+    instruction TEXT NOT NULL,
+    cwd TEXT NOT NULL,
+    session_id TEXT,
+    status TEXT NOT NULL,
+    result TEXT,
+    started_at TEXT NOT NULL,
+    ended_at TEXT
+  ) STRICT;
+  CREATE INDEX runs_by_agent ON runs (agent_id, n);
+  CREATE INDEX runs_by_command ON runs (command_id);
+  CREATE INDEX runs_by_status ON runs (status, n);
+
+  CREATE TABLE events (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT NOT NULL REFERENCES runs (id),
+    at TEXT NOT NULL,
+    event TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX events_by_run ON events (run_id, seq);
+
+  CREATE TABLE approvals (
+    n INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    run_id TEXT NOT NULL REFERENCES runs (id),
+    agent_id TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    detail TEXT NOT NULL,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    answered_at TEXT
+  ) STRICT;
+  CREATE INDEX approvals_by_status ON approvals (status, n);
+
+  CREATE TABLE sessions (
+    agent_id TEXT NOT NULL PRIMARY KEY,
+    session_id TEXT NOT NULL
+  ) STRICT;
+
+  CREATE TABLE outcomes (
+    n INTEGER PRIMARY KEY AUTOINCREMENT,
+    command_id TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL,
+    result TEXT
+  ) STRICT;
+
+  CREATE TABLE processes (
+    run_id TEXT NOT NULL PRIMARY KEY REFERENCES runs (id),
+    pid INTEGER NOT NULL,
+    started TEXT NOT NULL
+  ) STRICT;
+  `,
+];
+
+export function migrate(db: Database.Database): void {
+  const version = db.pragma("user_version", { simple: true }) as number;
+  if (version > MIGRATIONS.length) {
+    throw new Error(
+      `${db.name} was written by a newer version of this program (database version ${version}, ` +
+        `this program knows up to ${MIGRATIONS.length}). Update the program before starting it.`,
+    );
+  }
+  MIGRATIONS.slice(version).forEach((sql, index) => {
+    db.transaction(() => {
+      db.exec(sql);
+      db.pragma(`user_version = ${version + index + 1}`);
+    }).immediate();
+  });
+}

@@ -77,6 +77,8 @@ packages/
   ui/             Shared React primitives (Card, StatusDot, Button, Table, Dialog, DropdownMenu,
                   Checkbox, Sparkline, UptimeHistory, etc.), Tailwind-styled. Presentation only —
                   no data-fetching, no @pcc/types import (see boundaries below).
+  protocol/       Messages between the bridge and clients on the same computer, such as the desktop app. Types only.
+  local-db/       SQLite store of the bridge (~/.pcc/pcc.db): runs, events, approvals, sessions. Needs Node 22.
   config/         Shared tsconfig.base.json, ESLint flat configs, Tailwind preset.
 ```
 
@@ -98,8 +100,9 @@ These were deliberate design constraints from scaffolding, not incidental:
   (`NavBar`, route-aware bits) stays in `apps/web/src/components`, not `packages/ui`.
 - **One writer per sheet row.** lsdb reads a row and writes the whole row back, so two writers lose edits and a
   "claim" is not atomic. Only a computer's own bridge writes its `devices` row, and the bridge never writes `agents`.
-- **`apps/agent-bridge`** depends on `packages/db` and `packages/types` only — never on
-  `apps/web`.
+  The portal only adds `run_signals` rows (allow, deny, stop), and the bridge only reads them.
+- **`apps/agent-bridge`** depends on `packages/db`, `local-db`, `protocol` and `types` only — never on
+  `apps/web`. `packages/local-db` depends on `protocol` only. High-frequency agent data goes there, not in the sheet.
 
 ### ESLint setup
 
@@ -123,8 +126,8 @@ packages on whichever config actually matches what they ship.
 ### Data layer (longcelot-sheet-db)
 
 Single-user tool — one `admin` actor pointed at one Google Sheet (`ADMIN_SHEET_ID`), no
-multi-tenant actor setup. Seven tables defined in `packages/db/schemas/admin/`: `devices`, `projects`,
-`agents`, `ping_logs`, `command_queue`, `portfolio` (created from the `/portfolio` page), `settings` (key/value, `secret` boolean — Render/Vercel
+multi-tenant actor setup. Eight tables defined in `packages/db/schemas/admin/`: `devices`, `projects`,
+`agents`, `ping_logs`, `command_queue`, `run_signals`, `portfolio` (created from the `/portfolio` page), `settings` (key/value, `secret` boolean — Render/Vercel
 tokens etc., read/write via `/api/settings`; secrets are never echoed back once saved, see
 `apps/web/src/app/api/settings/route.ts`). `packages/db/lsdb.config.ts` and the two
 `.env.example` files (`packages/db/.env.example` for Google OAuth creds, `apps/web/.env.example`

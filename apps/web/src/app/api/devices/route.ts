@@ -1,4 +1,4 @@
-import { commandQueueTable, devicesTable, isTabMissing } from "@pcc/db";
+import { commandQueueTable, devicesTable, isTabMissing, prefetchTabs } from "@pcc/db";
 import { apiOk, withApiErrorHandling } from "@/lib/api-response";
 
 /**
@@ -7,6 +7,7 @@ import { apiOk, withApiErrorHandling } from "@/lib/api-response";
  */
 export async function GET() {
   return withApiErrorHandling(async () => {
+    await prefetchTabs(["command_queue", "devices"]);
     const waiting: Record<string, number> = {};
     for (const { agent_id } of await commandQueueTable().findMany({ where: { status: "pending" } })) {
       waiting[agent_id] = (waiting[agent_id] ?? 0) + 1;

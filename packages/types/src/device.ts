@@ -1,12 +1,30 @@
 import type { WithTimestamps } from "./common";
 
-/** `needs_you`: the last run stopped at actions the agent may not take on its own. */
-export type AgentRunState = "idle" | "running" | "needs_you";
+/**
+ * `waiting`: a run stands still until the owner answers `AgentActivity.approvals`.
+ * `needs_you`: the last run ended, but not with everything done.
+ */
+export type AgentRunState = "idle" | "running" | "waiting" | "needs_you";
+
+/** Something a running agent may only do after the owner allows it. */
+export interface PendingApproval {
+  id: string;
+  tool: string;
+  detail: string;
+  /** `detail` is cut, so it can't be allowed from the portal: the owner would not see all of it. */
+  cut?: boolean;
+  /** ISO time of the question. */
+  at: string;
+}
 
 export interface AgentActivity {
   state: AgentRunState;
   /** ISO time of the last change. */
   at: string;
+  /** The portal message being worked on, while `running` or `waiting`. */
+  command_id?: string;
+  /** Oldest first. A few at most, the rest follows when these are answered. */
+  approvals?: PendingApproval[];
 }
 
 /** One computer running agent-bridge. Only that bridge writes its row. */

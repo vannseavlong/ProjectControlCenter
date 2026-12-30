@@ -1,5 +1,5 @@
-export { dropPendingReads, getAdapter, getAdminContext } from "./adapter";
-export { projectsTable, agentsTable, pingLogsTable, commandQueueTable, settingsTable, portfolioTable, devicesTable } from "./tables";
+export { dropPendingReads, getAdapter, getAdminContext, prefetchTabs } from "./adapter";
+export { projectsTable, agentsTable, pingLogsTable, commandQueueTable, settingsTable, portfolioTable, devicesTable, runSignalsTable } from "./tables";
 export { createPortfolioTab, isPortfolioTabMissing } from "./portfolio";
 export { deletePingLogsBefore } from "./ping-logs";
 export { addMissingProjectColumns } from "./projects";

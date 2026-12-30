@@ -21,10 +21,13 @@ export const config = {
    * below that quota on its own — 10s is 6 reads/min while idle, plus
    * 2 heartbeats. Every bridge and the portal share the limit. */
   pollIntervalMs: envInt("AGENT_BRIDGE_POLL_INTERVAL_MS", 10_000),
-  /** Max wall-clock time to let one `claude -p` invocation run before it's killed and the command
-   * is marked failed. 10 minutes is generous for a single instruction; a real task that needs
-   * longer should probably be split up. */
+  /** No new agent starts while this many work on this computer. One that waited and was answered goes on at once.
+   * More use up the plan's limits faster. */
+  maxParallel: envInt("AGENT_BRIDGE_MAX_PARALLEL", 3),
+  /** Working time for one message. Waiting for the owner's answer does not count. */
   commandTimeoutMs: envInt("AGENT_BRIDGE_COMMAND_TIMEOUT_MS", 10 * 60_000),
+  /** How long an agent waits for the owner's answer before its run is ended. */
+  approvalWaitMs: envInt("AGENT_BRIDGE_APPROVAL_WAIT_MS", 12 * 60 * 60_000),
   /** Google Sheets cells cap out around 50,000 characters — truncate whatever `claude -p` returns
    * before writing it to `command_queue.result` so a chatty run can't fail the write entirely. */
   maxResultLength: envInt("AGENT_BRIDGE_MAX_RESULT_LENGTH", 40_000),
@@ -39,6 +42,6 @@ export const config = {
   heartbeatMs: 30_000,
   /** Name shown in the portal. */
   deviceName: process.env.AGENT_BRIDGE_DEVICE_NAME || hostname().replace(/\.local$/, ""),
-  /** This computer's id and sessions. In the home folder, so copying the repo doesn't copy the identity. */
+  /** This computer's id and database. In the home folder, so copying the repo doesn't copy the identity. */
   stateDir: process.env.AGENT_BRIDGE_STATE_DIR || join(homedir(), ".pcc"),
 };

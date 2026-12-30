@@ -1,12 +1,16 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api-client";
+import { devicesRefetchMs } from "@/lib/devices";
 
-/** As often as a computer reports. More would only use up the sheet's read quota. */
-const REFETCH_INTERVAL_MS = 30_000;
+export const DEVICES_KEY = ["devices"] as const;
 
-const query = { queryKey: ["devices"], queryFn: api.devices.list, refetchInterval: REFETCH_INTERVAL_MS };
+const query = queryOptions({
+  queryKey: DEVICES_KEY,
+  queryFn: api.devices.list,
+  refetchInterval: ({ state }) => devicesRefetchMs(state.data?.devices, Date.now()),
+});
 
 export function useDevices() {
   return useQuery({ ...query, select: (response) => response.devices });

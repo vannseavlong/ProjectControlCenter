@@ -3,15 +3,21 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "tsx watch --env-file-if-exists=.env src/index.ts",
     "start": "tsx --env-file-if-exists=.env src/index.ts",
+    "watch": "tsx --env-file-if-exists=.env src/watch.ts",
     "lint": "eslint .",
     "type-check": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
     "@pcc/db": "workspace:*",
+    "@pcc/local-db": "workspace:*",
+    "@pcc/protocol": "workspace:*",
     "@pcc/types": "workspace:*"
   },
   "devDependencies": {
