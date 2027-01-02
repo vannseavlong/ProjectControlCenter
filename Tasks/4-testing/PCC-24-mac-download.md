@@ -2,7 +2,7 @@
 
 - **ID:** T-0013
 - **Project / priority:** PCC, P5 · **Tier:** T3 (CI that publishes) · **Owner:** agent · **Cost:** $0, GitHub's standard runners are free for public repositories
-- **Started / updated:** 2026-12-30 / 2026-12-30
+- **Started / updated:** 2026-12-30 / 2027-01-02
 
 ## Problem
 Each Mac needed the repository, Rust and Node to build the app.
@@ -15,7 +15,7 @@ Each Mac needed the repository, Rust and Node to build the app.
 ## Done when
 - [x] Tests, and the disk image made and opened on a Mac
 - [x] Independent review: 9 findings (0 high), all fixed, the fixes not reviewed again
-- [ ] The first release was built by GitHub
+- [x] The first release was built by GitHub: `desktop-v0.2.0`, 2026-12-30
 - [ ] Downloaded and installed from the portal, and the runtime starts
 
 ## Risk and rollback
