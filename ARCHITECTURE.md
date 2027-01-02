@@ -206,6 +206,8 @@ backend does not call it either.
 | Codex agents | Built 2026-12-30 against Codex 0.180.0 with a simulated model. Never used with a real OpenAI account | `apps/agent-bridge/src/codex-provider.ts` |
 | Usage per account, last 7 days | Built 2026-12-30, from what the vendor reports at the end of a run. Runs without a report are counted and named | `accounts.ts`, `packages/local-db` |
 | Commands by voice or text in the desktop app | Built 2026-12-30, English only, recognised on the Mac. Speech was tested with simulated words, not with a microphone | `apps/desktop/src/lib/commands.ts`, `src-tauri/src/speech.rs` |
+| Desktop app starts its runtime by itself, says why it could not, renews the Google sign-in in the browser | Built 2027-01-02, not released yet. Not tried with a real Google account | `apps/desktop/src/components/StartRuntime.tsx`, `apps/agent-bridge/src/sign-in.ts` |
+| Mac app updates itself: checks GitHub every 4 h, notifies, installs signed versions | Built 2027-01-02, not released yet | `apps/desktop/src-tauri/src/update.rs`, `apps/desktop/scripts/make-update.mjs` |
 | Mac app as a download: release from a tag, Download page | Built 2026-12-30. First release: `desktop-v0.2.0`, 2026-12-30. Installing it from the portal is not confirmed yet | `.github/workflows/desktop-release.yml`, `lib/desktop-release.ts` |
 | Windows app | Not built, task PCC-25 | |
 | Gemini agents | Not built. Google allows it with an API key only, not with a Google login | |

@@ -25,6 +25,12 @@ git tag desktop-v0.2.0 origin/main
 git push origin desktop-v0.2.0
 ```
 
+Installed apps then find it by themselves. Each update is signed, and apps install nothing signed with another key:
+
+- The key is `~/.tauri/pcc-updater.key` on the owner's Mac. **Keep a copy in a password manager.** Without it, every app has to be replaced by hand once.
+- GitHub needs it once as a repository secret: Settings, Secrets and variables, Actions, **New repository secret**, named
+  `TAURI_SIGNING_PRIVATE_KEY`. `pbcopy < ~/.tauri/pcc-updater.key` copies it. It has no password. Never commit it.
+
 GitHub then tests, builds and publishes it (`.github/workflows/desktop-release.yml`). The Download page then shows
 it. Releases are public, as this repository is. To test the build only, start the workflow by hand on the Actions tab.
 
@@ -48,8 +54,16 @@ Built on the computer it runs on, the app opens without a warning. It contains N
    Take `AGENT_BRIDGE_DEVICE_NAME` out if it is set, each computer needs its own name.
 2. Stop a bridge that runs in a terminal or through `launchd`. Only one can run, and one that is older than the app is
    refused, the app then asks you to stop it. A `launchd` job starts its bridge again after "Stop runtime", so use either that or the app.
-3. Press **Start the runtime**. It goes on after the app quits, until "Stop runtime" or a restart of the computer.
+3. The app starts the runtime by itself when it opens. It goes on after the app quits, until "Stop runtime" or a restart of the computer.
+   After "Stop runtime", press **Start**.
    Its log is `~/.pcc/logs/bridge.log`.
+
+### When the Google sign-in has expired
+
+The app shows **Sign in with Google**. It opens the browser, checks that the account can open the sheet, and saves the new
+sign-in in `~/.pcc/bridge.env` on this Mac only. Other Macs and the portal keep their own. It needs the port in `GOOGLE_REDIRECT_URI` (3000)
+for that moment, so stop the portal's dev server first. If it expires every week, the Google Cloud project's consent screen is probably
+still in "Testing", where Google ends sign-ins after seven days.
 
 ## Goals
 
@@ -130,7 +144,12 @@ copy**: a Git worktree in `~/.pcc/worktrees`, on a branch such as `agent/ada`.
 
 ## Updating the app
 
-Quit it, replace it in Applications and open it. A runtime started by the older version still runs: the app offers to
+The app asks GitHub for a new version when it starts and every four hours. It then sends a notification and shows **Update and restart**
+at the top of the window. That downloads the version, puts it in place and starts it, with its runtime. It waits while agents work.
+To look at once, choose **Check for updates…** in the menu bar. Versions up to 0.2.0 can't do this: replace those by hand once.
+After an update macOS can ask for the microphone again.
+
+By hand: quit it, replace it in Applications and open it. A runtime started by the older version still runs: the app offers to
 stop it, then start the new one. The new version changes the local database, and older versions refuse to open it
 afterwards. A copy from before is `~/.pcc/backups/before-version-4.db`.
 
@@ -158,9 +177,10 @@ cd apps/desktop/src-tauri && cargo test
 | `src/lib/runtime.ts` | Speaks the protocol (`packages/protocol`) and reconnects |
 | `src/lib/state.ts` | Everything on screen, as one pure reducer |
 | `src-tauri/src/connection.rs` | Passes lines between the window and the runtime's socket |
+| `src-tauri/src/update.rs` | Finds and installs new versions. `scripts/make-update.mjs` makes them |
 | `src-tauri/src/watcher.rs` | Menu bar and notifications, on a connection of its own |
 | `src-tauri/src/terminal.rs` | Your own shells. Agents have no way to them, and they end with the app |
-| `src-tauri/src/launcher.rs` | Starts the bundled runtime |
+| `src-tauri/src/launcher.rs` | Starts the bundled runtime and the Google sign-in (`apps/agent-bridge/src/sign-in.ts`) |
 | `scripts/bundle-runtime.mjs` | Packs Node, the bridge and SQLite into the app |
 
 The window loads nothing from the network. Links open in the browser, and only `https` and local addresses do.

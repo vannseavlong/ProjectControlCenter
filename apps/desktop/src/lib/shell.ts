@@ -17,7 +17,19 @@ export interface Shell {
   onClosed(handler: (connection: number) => void): Promise<unknown>;
   runtimeInfo(): Promise<RuntimeInfo>;
   startRuntime(): Promise<void>;
+  /** Opens Google in the browser, and ends when the owner is done there. */
+  signIn(): Promise<void>;
+  cancelSignIn(): Promise<void>;
   openUrl(url: string): Promise<void>;
+  /** New versions of this app. */
+  update: {
+    /** The newer version, when one was found already. */
+    found(): Promise<string | null>;
+    onFound(handler: (version: string | null) => void): Promise<UnlistenFn>;
+    install(): Promise<void>;
+    onProgress(handler: (percent: number) => void): Promise<UnlistenFn>;
+    restart(): Promise<void>;
+  };
   /** macOS turns speech into text, on this computer only. */
   speech: {
     /** Turns the microphone on. `session` is higher than any before, also before the window was reloaded. Its events carry it. */
@@ -50,7 +62,16 @@ export const shell: Shell = {
   onClosed: (handler) => listen<number>("runtime-closed", ({ payload }) => handler(payload)),
   runtimeInfo: () => invoke("runtime_info"),
   startRuntime: () => invoke("start_runtime"),
+  signIn: () => invoke("sign_in"),
+  cancelSignIn: () => invoke("sign_in_cancel"),
   openUrl: (url) => invoke("open_url", { url }),
+  update: {
+    found: () => invoke("update_found"),
+    onFound: (handler) => listen<string | null>("update-found", ({ payload }) => handler(payload)),
+    install: () => invoke("update_install"),
+    onProgress: (handler) => listen<number>("update-progress", ({ payload }) => handler(payload)),
+    restart: () => invoke("update_restart"),
+  },
   speech: {
     start: (session, names) => invoke("speech_start", { session, names }),
     stop: (session) => invoke("speech_stop", { session }),
