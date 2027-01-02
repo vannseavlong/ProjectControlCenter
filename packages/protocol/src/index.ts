@@ -4,7 +4,7 @@
  */
 
 /** Goes up when a client needs something an older runtime does not have. Runtimes before 2 don't report it. */
-export const PROTOCOL_VERSION = 6;
+export const PROTOCOL_VERSION = 7;
 
 /** `interrupted`: the runtime itself went away. */
 export type EndedStatus = "done" | "failed" | "stopped" | "interrupted";
@@ -53,6 +53,12 @@ export interface Approval {
 }
 
 export type ProviderId = "claude" | "codex";
+
+/**
+ * What an agent may do without asking. `manual`: read. `accept_edits`: also edit files in its folder. `plan`: read, and it
+ * can change nothing at all. `auto`: also run commands in the sandbox. Critical actions ask in every mode.
+ */
+export type AgentMode = "manual" | "accept_edits" | "plan" | "auto";
 
 /** The last report about one usage window of an account. Out of date once `resets_at` has passed. */
 export interface AccountLimit {
@@ -141,6 +147,8 @@ export interface AgentInfo {
   /** Only an `active` agent takes messages. */
   status: "active" | "paused" | "fired";
   full_access: boolean;
+  /** Chosen on this computer. Null: full access if it has that, otherwise `auto`. */
+  mode: AgentMode | null;
   account_id: string;
   last_run: Run | null;
   /** Its own copy of the project, when it has one. It then works there and not in `folder`. */
@@ -194,6 +202,9 @@ export interface TeamMember {
   role: string;
 }
 
+/** A goal has a plan of its own before anything starts. */
+export type GoalMode = Exclude<AgentMode, "plan">;
+
 /** Something the owner wants done, split into tasks by a manager agent. */
 export interface Goal {
   id: string;
@@ -202,6 +213,8 @@ export interface Goal {
   manager_name: string;
   /** The project folder it was given to. Missing on goals from before protocol 6. */
   folder?: string;
+  /** For its sub-agents. The manager only reads. Missing means `auto`. */
+  mode?: GoalMode;
   /** Sub-agents made for this goal. Without it, the work goes to agents from the portal. */
   team?: TeamMember[];
   status: GoalStatus;
@@ -331,9 +344,13 @@ export interface RuntimeMethods {
   /** Only forgets it. The folder and its goals stay. */
   "projects.remove": { params: { project_id: string }; result: true };
   /** With a project, the goal gets a manager of its own, which makes its sub-agents. With `manager_id`, an agent from the portal manages. */
-  "goals.create": { params: { text: string; project_id?: string; manager_id?: string }; result: Goal };
+  "goals.create": { params: { text: string; project_id?: string; manager_id?: string; mode?: GoalMode }; result: Goal };
   /** For the manager or a sub-agent of a goal with a team of its own, not while it works. What it did so far is passed on. */
   "goals.use_account": { params: { goal_id: string; agent_id: string; account_id: string }; result: true };
+  /** For every turn that starts from now on. */
+  "goals.set_mode": { params: { goal_id: string; mode: GoalMode }; result: Goal };
+  /** From the next message on. */
+  "agents.set_mode": { params: { agent_id: string; mode: AgentMode | null }; result: true };
   /** The owner's yes to all proposed tasks. `plan` is what was on screen: refused when it is another one by now. */
   "goals.start": { params: { goal_id: string; plan: string }; result: Goal };
   /** The owner's no to tasks proposed after the first plan. The rest of the goal goes on. */

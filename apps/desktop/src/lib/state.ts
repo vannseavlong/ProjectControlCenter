@@ -1,4 +1,4 @@
-import type { AccountInfo, AccountLimit, AgentInfo, Approval, Goal, ProjectFolder, Run, RunEventRecord, RuntimeStatus, Task, Worktree } from "@pcc/protocol";
+import type { AccountInfo, AccountLimit, AgentInfo, AgentMode, Approval, Goal, ProjectFolder, Run, RunEventRecord, RuntimeStatus, Task, Worktree } from "@pcc/protocol";
 
 /** Everything the window shows. Changed only through `reduce`. */
 export interface State {
@@ -48,6 +48,7 @@ export type Action =
   | { type: "agents"; agents: AgentInfo[] }
   | { type: "agents_failed"; error: string }
   | { type: "worktree"; agentId: string; worktree: Worktree | null }
+  | { type: "mode"; agentId: string; mode: AgentMode | null }
   | { type: "projects"; projects: ProjectFolder[] }
   | { type: "goals"; goals: Goal[] }
   | { type: "goal"; goal: Goal }
@@ -118,6 +119,8 @@ export function reduce(state: State, action: Action): State {
         ...state,
         agents: state.agents?.map((agent) => (agent.id === action.agentId ? { ...agent, worktree: action.worktree } : agent)) ?? null,
       };
+    case "mode":
+      return { ...state, agents: state.agents?.map((agent) => (agent.id === action.agentId ? { ...agent, mode: action.mode } : agent)) ?? null };
     case "projects":
       return { ...state, projects: action.projects };
     case "goals":
@@ -191,6 +194,7 @@ export function knownAgents(state: State): AgentInfo[] {
       brief: "",
       status: "active",
       full_access: false,
+      mode: null,
       account_id: "",
       last_run: null,
       worktree: null,

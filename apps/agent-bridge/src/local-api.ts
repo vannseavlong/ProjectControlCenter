@@ -67,6 +67,14 @@ function text(fields: Fields, name: string): string {
   return value;
 }
 
+function oneOf<T extends string>(fields: Fields, name: string, values: readonly T[]): T {
+  const value = values.find((value) => value === fields[name]);
+  if (value === undefined) throw new Error(`"${name}" must be one of: ${values.join(", ")}`);
+  return value;
+}
+const GOAL_MODES = ["manual", "accept_edits", "auto"] as const;
+const AGENT_MODES = [...GOAL_MODES, "plan"] as const;
+
 function wholeNumber(fields: Fields, name: string, min: number): number {
   const value = fields[name];
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min) {
@@ -93,9 +101,12 @@ const readParams: { [M in RuntimeMethod]: (fields: Fields) => RuntimeMethods[M][
   "projects.remove": (fields) => ({ project_id: text(fields, "project_id") }),
   "goals.create": (fields) => ({
     text: text(fields, "text"),
+    ...(fields.mode !== undefined && { mode: oneOf(fields, "mode", GOAL_MODES) }),
     ...(fields.manager_id === undefined ? { project_id: text(fields, "project_id") } : { manager_id: text(fields, "manager_id") }),
   }),
   "goals.use_account": (fields) => ({ goal_id: text(fields, "goal_id"), agent_id: text(fields, "agent_id"), account_id: text(fields, "account_id") }),
+  "goals.set_mode": (fields) => ({ goal_id: text(fields, "goal_id"), mode: oneOf(fields, "mode", GOAL_MODES) }),
+  "agents.set_mode": (fields) => ({ agent_id: text(fields, "agent_id"), mode: fields.mode === null ? null : oneOf(fields, "mode", AGENT_MODES) }),
   "goals.start": (fields) => ({ goal_id: text(fields, "goal_id"), plan: text(fields, "plan") }),
   "goals.drop": (fields) => ({ goal_id: text(fields, "goal_id"), plan: text(fields, "plan") }),
   "goals.message": (fields) => ({ goal_id: text(fields, "goal_id"), text: text(fields, "text") }),

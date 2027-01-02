@@ -2,6 +2,7 @@ import type { Goal } from "@pcc/protocol";
 import { Button, revealHidden, StatusDot, useSettled } from "@pcc/ui";
 import { useCallback, useEffect, useState } from "react";
 import { errorText, GOAL_LABEL, GOAL_TONE } from "../lib/format";
+import { GOAL_MODES } from "../lib/modes";
 import { currentRun, goalIsOpen } from "../lib/state";
 import { managerOf, memberState, teamRows } from "../lib/team";
 import type { Runtime } from "../lib/useRuntime";
@@ -9,6 +10,7 @@ import { AgentTree } from "./AgentTree";
 import { Composer } from "./Composer";
 import { Confirm } from "./Confirm";
 import { Markdown } from "./Markdown";
+import { ModePicker } from "./ModePicker";
 
 const plain = (text: string) => revealHidden(text).map((part) => part.text).join("");
 const BUTTON = "h-8 text-xs";
@@ -89,6 +91,9 @@ export function GoalWorkspace({ goal, runtime, text, onText, member, onMember }:
           </div>
           {team.length > 0 && online ? <p className="text-xs tabular-nums text-muted-foreground">{counts.map(([value, name]) => `${value} ${name}`).join(" · ")}</p> : null}
         </div>
+        {isOpen ? (
+          <ModePicker modes={GOAL_MODES} value={goal.mode ?? "auto"} onChange={(mode) => void run(() => call("goals.set_mode", { goal_id, mode: mode ?? "auto" }))} disabled={!ready} />
+        ) : null}
         {goal.status === "paused" && goal.waits_for.length === 0 ? (
           <Button className={BUTTON} disabled={!ready} onClick={() => void run(() => call("goals.resume", { goal_id }))}>
             Go on

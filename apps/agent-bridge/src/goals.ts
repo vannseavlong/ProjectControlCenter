@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { LocalDb } from "@pcc/local-db";
-import type { Changes, EndedStatus, Goal, Run, Task, TeamMember, TextView, Worktree } from "@pcc/protocol";
+import type { AgentMode, GoalMode, Changes, EndedStatus, Goal, Run, Task, TeamMember, TextView, Worktree } from "@pcc/protocol";
 import type { Agent } from "@pcc/types";
 import { listChanges, showDiff } from "./changes";
 import { config } from "./config";
@@ -31,7 +31,8 @@ export interface Job {
   handoff: string;
   sessionId: string | null;
   onSession(sessionId: string): void;
-  readOnly: boolean;
+  /** `plan`: it can change nothing. */
+  mode: AgentMode;
   /** What its commands must not change besides. */
   protect: string[];
   tools?: TurnTool[];
@@ -104,21 +105,21 @@ export class Goals {
   }
 
   /** A goal for a project folder, with a manager of its own that makes its sub-agents. */
-  createWithTeam(folder: string, text: string): Promise<Goal> {
+  createWithTeam(folder: string, text: string, mode: GoalMode = "auto"): Promise<Goal> {
     const id = randomUUID();
-    return this.open({ id, text, folder, manager_id: `${TEAM_PREFIX}${id}:manager`, manager_name: MANAGER, team: [] });
+    return this.open({ id, text, folder, manager_id: `${TEAM_PREFIX}${id}:manager`, manager_name: MANAGER, team: [], mode });
   }
 
-  async create(managerId: string, text: string): Promise<Goal> {
+  async create(managerId: string, text: string, mode: GoalMode = "auto"): Promise<Goal> {
     const manager = (await this.host.team()).find(({ _id }) => _id === managerId);
     if (!manager) throw new Error("This agent is not on this computer.");
     if (manager.status !== "active") throw new Error(`${manager.agent_name} is ${manager.status}, so it takes no work.`);
     const folder = manager.local_project_path ?? "";
     if (!isAbsolute(folder)) throw new Error(`${manager.agent_name} has no full path to a project folder.`);
-    return this.open({ id: randomUUID(), text, folder, manager_id: managerId, manager_name: manager.agent_name });
+    return this.open({ id: randomUUID(), text, folder, manager_id: managerId, manager_name: manager.agent_name, mode });
   }
 
-  private async open(given: Pick<Goal, "id" | "text" | "manager_id" | "manager_name" | "team"> & { folder: string }): Promise<Goal> {
+  private async open(given: Pick<Goal, "id" | "text" | "manager_id" | "manager_name" | "team" | "mode"> & { folder: string }): Promise<Goal> {
     const { id, text, folder } = given;
     const title = text.split("\n")[0]!.slice(0, 40);
     const worktree = await this.track(createWorktree({ id, name: title, folder }, this.copies, "goal"));
@@ -144,6 +145,10 @@ export class Goals {
     this.host.publishGoal(goal);
     this.host.wake();
     return goal;
+  }
+
+  setMode(goalId: string, mode: GoalMode): Goal {
+    return this.act(goalId, (goal) => void (goal.mode = mode));
   }
 
   start(goalId: string, plan: string): Goal {
@@ -396,7 +401,7 @@ export class Goals {
         handoff,
         sessionId: goal.session_id,
         onSession: (sessionId) => this.change(goalId, (goal) => void (goal.session_id = sessionId)),
-        readOnly: true,
+        mode: "plan",
         protect,
         tools: managerTools({
           propose: (tasks) => this.propose(goalId, tasks, members),
@@ -542,7 +547,7 @@ export class Goals {
           handoff,
           sessionId: task.session_id,
           onSession: (sessionId) => this.change(goalId, (goal) => void (taskOf(goal, taskId).session_id = sessionId)),
-          readOnly: false,
+          mode: this.read(goalId).mode ?? "auto",
           protect: protectedIn(source, worktree),
         });
         if (this.read(goalId).status === "cancelled") return;

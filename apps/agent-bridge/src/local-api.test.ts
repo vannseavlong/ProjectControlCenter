@@ -15,6 +15,8 @@ const handlers = {
   "projects.remove": vi.fn<RuntimeHandlers["projects.remove"]>(),
   "goals.use_account": vi.fn<RuntimeHandlers["goals.use_account"]>(),
   "goals.create": vi.fn<RuntimeHandlers["goals.create"]>(),
+  "goals.set_mode": vi.fn<RuntimeHandlers["goals.set_mode"]>(),
+  "agents.set_mode": vi.fn<RuntimeHandlers["agents.set_mode"]>(),
   "goals.start": vi.fn<RuntimeHandlers["goals.start"]>(),
   "goals.drop": vi.fn<RuntimeHandlers["goals.drop"]>(),
   "goals.message": vi.fn<RuntimeHandlers["goals.message"]>(),

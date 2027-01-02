@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { ProviderId } from "@pcc/protocol";
+import type { AgentMode, ProviderId } from "@pcc/protocol";
 import { config } from "./config";
 
 /** Name under which an agent sees the tools of this program. */
@@ -62,26 +62,30 @@ export function secretPaths(): { files: string[]; folders: string[] } {
 }
 
 /**
- * Claude settings for an agent without full access. Commands run in Claude's sandbox, most without a question: they write
- * only in the agent's folder and reach no network. Checked against the real CLI, 2.1.358: `ask: ["Bash"]` does not
- * apply to those, but a command that has to leave the sandbox always asks, also when the owner's own settings allow
- * it, and so does every command on a computer where the sandbox can't start.
+ * Claude settings for an agent without full access. Commands run in Claude's sandbox: they write only in the agent's folder
+ * and reach no network. In `auto` and `plan` they then run without a question. Checked against the real CLI, 2.1.358: a
+ * command that wants to leave the sandbox asks, because the gate in claude-provider.ts says so. `ask: ["Bash"]` makes
+ * every command ask in `auto`, so it is only for computers where the sandbox may be missing, and for `plan`, where it does not
+ * apply to commands in the sandbox.
  */
-export function agentSettings(options: { cwd: string; readOnly: boolean; protect?: string[]; hasTools: boolean }): string {
-  const { cwd, readOnly, protect, hasTools } = options;
+export function agentSettings(options: { cwd: string; mode: AgentMode; protect?: string[]; hasTools: boolean }): string {
+  const { cwd, mode, protect, hasTools } = options;
+  const readOnly = mode === "plan";
   const { files, folders } = secretPaths();
   const hidden = [...files, ...folders];
   // The sandbox covers commands only, so the Read tool needs its own rule. There, `//` starts an absolute path.
   const deny = [...files, ...folders.map((path) => `${path}/**`)].map((path) => `Read(/${path})`);
   const allow = hasTools ? [`mcp__${TOOL_SERVER}__*`] : [];
   // Work for a goal is in the sandbox in any case: another agent wrote its instructions.
-  if (!config.sandbox && !readOnly && !protect) return JSON.stringify({ permissions: { allow, deny } });
+  if (!config.sandbox && !readOnly && !protect) return JSON.stringify({ permissions: { allow, ask: ["Bash"], deny } });
   return JSON.stringify({
-    permissions: { allow, ask: ["Bash"], deny },
+    permissions: { allow, ...((readOnly || process.platform !== "darwin") && { ask: ["Bash"] }), deny },
     sandbox: {
       enabled: true,
-      autoAllowBashIfSandboxed: true,
+      autoAllowBashIfSandboxed: readOnly || mode === "auto",
       allowUnsandboxedCommands: !readOnly,
+      // In `auto` Claude lets commands reach the network without a question. Denied here, they have to leave the sandbox, which asks.
+      ...(mode === "auto" && { network: { allowedDomains: [], deniedDomains: ["*"] } }),
       filesystem: { denyRead: hidden, denyWrite: [...hidden, ...(readOnly ? [cwd] : []), ...(protect ?? [])] },
     },
   });

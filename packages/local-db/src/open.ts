@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { Account, AccountInfo, AgentEvent, Approval, ApprovalStatus, Goal, ProjectFolder, Run, Worktree } from "@pcc/protocol";
+import type { Account, AccountInfo, AgentEvent, AgentMode, Approval, ApprovalStatus, Goal, ProjectFolder, Run, Worktree } from "@pcc/protocol";
 import Database from "better-sqlite3";
 import { backUp } from "./backup";
 import { FIRST_ACCOUNT, LATEST, migrate } from "./migrations";
@@ -125,6 +125,9 @@ export function openLocalDb(path: string): LocalDb {
     `INSERT INTO placements (agent_id, account_id, handoff) VALUES (@agent_id, @account_id, @handoff)
      ON CONFLICT (agent_id) DO UPDATE SET account_id = excluded.account_id, handoff = excluded.handoff`,
   );
+  const selectMode = db.prepare<[string], { mode: AgentMode }>("SELECT mode FROM modes WHERE agent_id = ?");
+  const upsertMode = db.prepare<[string, AgentMode]>("INSERT INTO modes (agent_id, mode) VALUES (?, ?) ON CONFLICT (agent_id) DO UPDATE SET mode = excluded.mode");
+  const removeMode = db.prepare<[string]>("DELETE FROM modes WHERE agent_id = ?");
   const upsertOutcome = db.prepare<[Outcome]>(
     `INSERT INTO outcomes (command_id, status, result) VALUES (@command_id, @status, @result)
      ON CONFLICT (command_id) DO UPDATE SET status = excluded.status, result = excluded.result`,
@@ -279,6 +282,9 @@ export function openLocalDb(path: string): LocalDb {
     getPlacement: (agentId) => selectPlacement.get(agentId) ?? null,
     listPlacements: () => selectPlacements.all(),
     savePlacement: (placement) => void upsertPlacement.run(placement),
+
+    getMode: (agentId) => selectMode.get(agentId)?.mode ?? null,
+    saveMode: (agentId, mode) => void (mode ? upsertMode.run(agentId, mode) : removeMode.run(agentId)),
 
     getWorktree: (agentId) => selectWorktree.get(agentId) ?? null,
     createWorktree: (worktree) => void insertWorktree.run(worktree),

@@ -213,6 +213,7 @@ backend does not call it either.
 | Gemini agents | Not built. Google allows it with an API key only, not with a Google login | |
 | File viewer and terminal in the desktop app | Built 2026-12-30 | `apps/agent-bridge/src/files.ts`, `apps/desktop/src-tauri/src/terminal.rs` |
 | Sandbox for agents' commands | Built 2026-12-30, not for full access | `apps/agent-bridge/src/sandbox.ts` |
+| Modes for agents (Manual, Accept edits, Plan, Auto), and critical actions that always ask | Built 2027-01-02, not released yet. Codex: Plan and Auto only, without the rules for critical actions | `apps/agent-bridge/src/gate.ts`, `apps/desktop/src/components/ModePicker.tsx` |
 | Remote terminal | Not built, design only | `Tasks/agent-bridge.md` §7 |
 | Render and Vercel tokens typed in Settings | Saved but never read. The code uses environment variables | `lib/env.ts` |
 | Alerts | Not built | |

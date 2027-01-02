@@ -121,6 +121,12 @@ const MIGRATIONS = [
     created_at TEXT NOT NULL
   ) STRICT;
   `,
+  `
+  CREATE TABLE modes (
+    agent_id TEXT NOT NULL PRIMARY KEY,
+    mode TEXT NOT NULL
+  ) STRICT;
+  `,
 ];
 
 /** The login that was there before accounts were. */

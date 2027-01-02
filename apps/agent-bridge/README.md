@@ -192,8 +192,24 @@ The portal shows "Waiting for your answer" with the whole command. **Allow once*
   says it applied and doesn't start the agent otherwise.
 - Needs Codex 0.180.0 or newer (`npm install -g @openai/codex`).
 
-**Full access** in the agent's settings turns all of that off (`bypassPermissions`), also the sandbox. Use it only for a folder and
-computer where any command is acceptable.
+**Modes** are chosen in the desktop app, for a single agent or for a goal's sub-agents. They count from the next message or task on.
+
+| Mode | By itself | Asks first |
+|---|---|---|
+| Manual | Reads | Edits and commands |
+| Accept edits | Also edits files in its folder | Commands, apart from simple ones such as `touch` |
+| Plan | Reads, and answers with a plan. Can't change anything | |
+| Auto (default) | Also runs commands in the sandbox, without network | Leaving the sandbox, or what Claude's own check doesn't pass |
+
+Codex has Plan and Auto only.
+
+**Critical actions ask in every mode**, also with full access (`src/gate.ts`): deleting folders, `sudo`, pushing and Git commands that lose
+work, connections to other computers, deploying and publishing, permissions and system settings, databases, files with secrets,
+files outside the project, and files that run by themselves later, such as Git hooks, CI and agent settings. The rules are fixed, no model decides.
+They read the text of a command, so a script can hide what it does. The sandbox is what holds then. Codex has its sandbox only, not these rules.
+
+**Full access** in the agent's settings turns the sandbox off (`bypassPermissions`). Only critical actions still ask, and a script can
+get around that. Use it only for a folder and computer where any command is acceptable. Codex then never asks.
 
 `claude -p` also runs the hooks and MCP servers of the project folder without asking, so only point agents at
 repositories you trust.

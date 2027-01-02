@@ -75,6 +75,10 @@ function startTurn(options: TurnOptions): Turn {
   let ended: "stopped" | null = null;
   const run = async (): Promise<TurnResult> => {
     try {
+      // Codex can't be made to ask about everything these two ask about, so it must not look as if it did.
+      if (!options.fullAccess && (options.mode === "manual" || options.mode === "accept_edits")) {
+        return failure("Codex can't work in this mode. Choose Plan or Auto, or a Claude account.");
+      }
       await verify();
       if (ended) return { ...failure(stoppedText("stopped", options.timeoutMs)), outcome: "stopped" };
       const untrusted = options.fullAccess ? [] : await projectFolders(options.cwd);
@@ -200,7 +204,8 @@ class CodexTurn {
   }
 
   private async openThread(): Promise<Json> {
-    const { cwd, fullAccess, readOnly, tools, resumeSessionId } = this.options;
+    const { cwd, fullAccess, mode, tools, resumeSessionId } = this.options;
+    const readOnly = mode === "plan";
     const settings = {
       cwd,
       approvalsReviewer: "user",
@@ -223,10 +228,10 @@ class CodexTurn {
   /** Settings from elsewhere, such as an administrator's, may overrule what was asked for. */
   private mustBeSafe(thread: Json): void {
     if (this.options.fullAccess) return;
-    const policy = this.options.readOnly ? "never" : "on-request";
+    const policy = (this.options.mode === "plan") ? "never" : "on-request";
     const profile = record(thread.activePermissionProfile).id;
     const { type, networkAccess } = record(thread.sandbox);
-    const isClosed = networkAccess === false && (type === "readOnly" || (type === "workspaceWrite" && !this.options.readOnly));
+    const isClosed = networkAccess === false && (type === "readOnly" || (type === "workspaceWrite" && !(this.options.mode === "plan")));
     if (thread.approvalsReviewer === "user" && thread.approvalPolicy === policy && profile === this.profile && isClosed) return;
     throw new Error("Codex did not take over the limits for this agent, so it was not started.");
   }
@@ -429,7 +434,7 @@ class CodexTurn {
     const requestId = `codex-${String(rpcId)}`;
     if (this.options.fullAccess) return this.send({ id: rpcId, result: reply("allow") });
     const label = `${tool}: ${(detail ?? "an edit that Codex did not describe").slice(0, DENIED_LENGTH)}`;
-    if (this.endReason || this.result || this.exited || this.options.readOnly || !detail) {
+    if (this.endReason || this.result || this.exited || (this.options.mode === "plan") || !detail) {
       if (!this.endReason && !this.result) this.denied.add(label);
       return this.send({ id: rpcId, result: reply("deny") });
     }
@@ -497,7 +502,8 @@ async function projectFolders(cwd: string): Promise<string[]> {
   return [...all];
 }
 
-function serverArgs({ fullAccess, readOnly, protect = [] }: TurnOptions, profile: string, untrusted: string[]): string[] {
+function serverArgs({ fullAccess, mode, protect = [] }: TurnOptions, profile: string, untrusted: string[]): string[] {
+  const readOnly = mode === "plan";
   if (fullAccess) return ["app-server"];
   const { files, folders } = secretPaths();
   const rules = new Map([...protect.map((path) => [path, "read"] as const), ...[...files, ...folders].map((path) => [path, "deny"] as const)]);

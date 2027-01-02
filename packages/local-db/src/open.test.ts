@@ -82,7 +82,7 @@ describe("file", () => {
     }
     before.close();
     const raw = new Database(old);
-    raw.exec(`DROP TABLE projects; DROP TABLE placements; DROP TABLE accounts; DROP INDEX runs_by_session; ALTER TABLE sessions DROP COLUMN after_run;
+    raw.exec(`DROP TABLE modes; DROP TABLE projects; DROP TABLE placements; DROP TABLE accounts; DROP INDEX runs_by_session; ALTER TABLE sessions DROP COLUMN after_run;
       ALTER TABLE runs DROP COLUMN account_id; ALTER TABLE runs DROP COLUMN input_tokens;
       ALTER TABLE runs DROP COLUMN output_tokens; ALTER TABLE runs DROP COLUMN cost_usd;
       INSERT INTO sessions VALUES ('a1', 's2'), ('a2', ''); CREATE TABLE note (x); INSERT INTO note VALUES (7)`);
@@ -95,7 +95,7 @@ describe("file", () => {
     expect(updated.conversation("a2", 9)).toEqual([]);
     expect(updated.listAccounts()).toMatchObject([{ id: "claude", provider: "claude", folder: null, limits: [] }]);
     updated.close();
-    const copy = new Database(join(folder, "backups", "before-version-5.db"), { readonly: true });
+    const copy = new Database(join(folder, "backups", "before-version-6.db"), { readonly: true });
     expect(copy.pragma("user_version", { simple: true })).toBe(3);
     expect(copy.prepare("SELECT x FROM note").get()).toEqual({ x: 7 });
     copy.close();

@@ -1,10 +1,12 @@
-import type { Goal, ProjectFolder } from "@pcc/protocol";
+import type { Goal, GoalMode, ProjectFolder } from "@pcc/protocol";
 import { Button, revealHidden, StatusDot } from "@pcc/ui";
 import { FolderPlus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { errorText, GOAL_LABEL, GOAL_TONE, timeAgo } from "../lib/format";
 import type { Runtime } from "../lib/useRuntime";
+import { GOAL_MODES } from "../lib/modes";
 import { Composer } from "./Composer";
+import { ModePicker, ModeText } from "./ModePicker";
 
 const plain = (text: string) => revealHidden(text.split("\n")[0]!).map((part) => part.text).join("");
 
@@ -41,6 +43,7 @@ interface ProjectHomeProps {
 export function ProjectHome({ project, goals, runtime, text, onText, onGoal, onRemoved, now }: ProjectHomeProps) {
   const online = runtime.state.connection === "open";
   const [error, setError] = useState<string | null>(null);
+  const [mode, setMode] = useState<GoalMode>("auto");
   /** Whoever looked at something else in the meantime is not pulled back. */
   const onScreen = useRef(true);
   useEffect(() => {
@@ -65,10 +68,16 @@ export function ProjectHome({ project, goals, runtime, text, onText, onGoal, onR
               rows={4}
               blocked={online ? null : "Not connected"}
               onSend={async (message) => {
-                const goal = await runtime.call("goals.create", { project_id: project.id, text: message });
+                const goal = await runtime.call("goals.create", { project_id: project.id, text: message, mode });
                 if (onScreen.current) onGoal(goal.id);
               }}
             />
+            <div className="mt-3 flex items-start gap-4">
+              <ModePicker modes={GOAL_MODES} value={mode} onChange={(next) => setMode(next ?? "auto")} disabled={!online} />
+              <p className="min-w-0 flex-1 pt-1 text-xs text-muted-foreground">
+                <ModeText mode={mode} />
+              </p>
+            </div>
           </div>
           <p className="text-center text-xs text-muted-foreground">
             The team works in copies of <span className="break-all font-mono">{project.folder}</span>, from your last commit. Changes you have not committed are not in them.

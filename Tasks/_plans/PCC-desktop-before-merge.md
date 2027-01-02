@@ -11,7 +11,7 @@ Date: 2027-01-02. Branch: `feat/pcc-28-agent-workspace`. Status: written, nothin
 
 ## Where things stand
 - PCC-28 (team as a tree) is committed and pushed, `41ed0fb`.
-- PCC-30 (modes and gate) is **not committed**. It is only in the working folder `/Users/suntel/personal/PCC`. Commit it before anything else, after the owner's yes.
+- PCC-30 (modes and gate) is committed and pushed, with the findings still in it.
 - Local builds 0.3.1 and 0.3.2 exist. **Do not use 0.3.2 for goals**: finding 1 makes its agents ask on nearly every step.
 - The review was `/code-review high`. The gate findings 1, 4, 5, 6 and 9 were run again on 2027-01-02 and are all real. The others were not.
 

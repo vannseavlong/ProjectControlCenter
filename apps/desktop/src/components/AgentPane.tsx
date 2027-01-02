@@ -1,12 +1,14 @@
-import type { AgentInfo, RunEventRecord } from "@pcc/protocol";
-import { Badge, Button, cn, StatusDot } from "@pcc/ui";
+import type { AgentInfo, AgentMode, RunEventRecord } from "@pcc/protocol";
+import { Button, cn, StatusDot } from "@pcc/ui";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { describeLimit, errorText, PROVIDER_LABEL, resetText, STATE_LABEL, STATE_TONE } from "../lib/format";
+import { AGENT_MODES } from "../lib/modes";
 import { agentState, isOver, reachedLimit, runsOf } from "../lib/state";
 import type { Runtime } from "../lib/useRuntime";
 import { ChangesTab } from "./ChangesTab";
 import { Composer } from "./Composer";
 import { FilesTab } from "./FilesTab";
+import { ModePicker } from "./ModePicker";
 import { RunView } from "./RunView";
 import { SwitchAccount } from "./SwitchAccount";
 import { TerminalTab } from "./TerminalTab";
@@ -70,6 +72,15 @@ export function AgentPane({ view, onView, agent, runtime, text, onText, blocked,
   const account = state.accounts.find(({ id }) => id === agent.account_id);
   const reached = account && reachedLimit(account, now);
 
+  async function changeMode(mode: AgentMode | null) {
+    try {
+      await runtime.setMode(agent.id, mode);
+      setNote(working ? "The new mode counts from the next message on." : null);
+    } catch (err) {
+      setNote(errorText(err));
+    }
+  }
+
   async function startOver() {
     try {
       const done = await forget(agent.id);
@@ -84,10 +95,17 @@ export function AgentPane({ view, onView, agent, runtime, text, onText, blocked,
       <header className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border px-5 py-3">
         <h1 className="text-base font-semibold">{agent.name}</h1>
         <StatusDot tone={STATE_TONE[status]} label={STATE_LABEL[status]} />
-        {agent.full_access ? <Badge variant="destructive">Full access, never asks</Badge> : null}
         <span className="min-w-0 flex-1 truncate text-right font-mono text-xs text-muted-foreground" title={folder}>
           {folder || "No folder set"}
         </span>
+        <ModePicker
+          modes={AGENT_MODES}
+          value={agent.mode}
+          hasFullAccess={agent.full_access}
+          isCodex={account?.provider === "codex"}
+          disabled={!online}
+          onChange={(mode) => void changeMode(mode)}
+        />
         {account ? (
           <Button
             variant="secondary"

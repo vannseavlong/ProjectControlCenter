@@ -56,7 +56,7 @@ export function AgentPlacementFields(props: AgentPlacementFieldsProps) {
         <div className="space-y-1">
           <Label htmlFor={`${idPrefix}_full_access`}>Full access</Label>
           <p id={`${idPrefix}_full_access_help`} className="text-xs text-muted-foreground">
-            Runs any command on that computer without approval. When off, the agent can edit project files, and
+            Runs commands on that computer without a sandbox, and asks only about critical ones, such as deleting folders or pushing. Codex never asks. A mode chosen in the desktop app comes first. When off, the agent can edit project files, and
             anything that needs approval is blocked and reported to you.
           </p>
         </div>

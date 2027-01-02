@@ -3,7 +3,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 import { agentsTable, dropPendingReads, prefetchTabs, projectsTable } from "@pcc/db";
 import type { LocalDb, Outcome } from "@pcc/local-db";
-import type { AccountInfo, AgentEvent, AgentInfo, Approval, Decision, EndedStatus, Goal, Handoff, ProjectFolder, Run, RunEvent, RunEventRecord, Worktree } from "@pcc/protocol";
+import type { AccountInfo, AgentEvent, AgentInfo, AgentMode, Approval, Decision, EndedStatus, Goal, GoalMode, Handoff, ProjectFolder, Run, RunEvent, RunEventRecord, Worktree } from "@pcc/protocol";
 import type { Agent, Command, RunSignal } from "@pcc/types";
 import { Accounts, type Providers } from "./accounts";
 import { config } from "./config";
@@ -21,6 +21,9 @@ import { NO_USAGE } from "./turn-process";
 import { checkSource, commitAll, createWorktree, mergeBack, removeWorktree, repositoryOf } from "./worktrees";
 
 const AGENTS_FRESH_MS = 30_000;
+const PLAN_PROMPT =
+  "You are in plan mode: look at what you need, but change nothing, you can't. Answer with a plan the owner can decide about: what you would " +
+  "change and where, in which order, how you would check it, and what is unclear.";
 
 type StopReason = "owner" | "shutdown" | "unanswered";
 
@@ -171,6 +174,7 @@ export class Runtime {
       last_run: this.options.db.listRuns({ agent_id: agent.id, limit: 1 })[0] ?? null,
       worktree: this.options.db.getWorktree(agent.id),
       account_id: this.accounts.of(agent.id).id,
+      mode: this.options.db.getMode(agent.id),
     }));
   }
 
@@ -181,6 +185,14 @@ export class Runtime {
     db.forgetSession(agentId);
     const placement = db.getPlacement(agentId);
     if (placement?.handoff) db.savePlacement({ ...placement, handoff: "" });
+    return true;
+  }
+
+  /** From its next message on. */
+  async setMode(agentId: string, mode: AgentMode | null): Promise<true> {
+    await this.agentHere(agentId);
+    this.options.db.saveMode(agentId, mode);
+    logger.info("agent changed its mode", { agent_id: agentId, mode });
     return true;
   }
 
@@ -226,11 +238,11 @@ export class Runtime {
   }
 
   /** A goal for a project folder, or for an agent from the portal. */
-  createGoal({ text, project_id, manager_id }: { text: string; project_id?: string; manager_id?: string }): Promise<Goal> {
-    if (manager_id !== undefined) return this.goals.create(manager_id, text);
+  createGoal({ text, project_id, manager_id, mode }: { text: string; project_id?: string; manager_id?: string; mode?: GoalMode }): Promise<Goal> {
+    if (manager_id !== undefined) return this.goals.create(manager_id, text, mode);
     const project = this.options.db.listProjects().find(({ id }) => id === project_id);
     if (!project) throw new Error("There is no such project.");
-    return this.goals.createWithTeam(project.folder, text);
+    return this.goals.createWithTeam(project.folder, text, mode);
   }
 
   /** From the agent's next turn on. It is then told what it did with the other account, see `jobHandoff`. */
@@ -573,10 +585,13 @@ export class Runtime {
   private async runTurn(run: Run, agent: Agent, job?: Job): Promise<JobEnd> {
     const { db, providers } = this.options;
     const account = this.accounts.of(agent._id);
-    const fullAccess = !job && agent.full_access === true;
+    const chosen = job ? job.mode : db.getMode(agent._id);
+    // A mode the owner chose on this computer comes before the full access from the portal.
+    const fullAccess = chosen === null && agent.full_access === true;
+    const mode = chosen ?? "auto";
     let limited = false;
     const ids = { agent_id: agent._id, command_id: run.command_id, run_id: run.id };
-    logger.info("run started", { ...ids, provider: account.provider, full_access: fullAccess });
+    logger.info("run started", { ...ids, provider: account.provider, full_access: fullAccess, mode });
 
     let result: TurnResult;
     let active: ActiveRun | undefined;
@@ -590,11 +605,12 @@ export class Runtime {
       const turn = providers[account.provider].startTurn({
         accountFolder: account.folder,
         cwd: run.cwd,
-        prompt: [handoff, job?.prompt ?? buildPrompt(agent, run.instruction)].filter(Boolean).join("\n\n---\n\n"),
+        prompt: [handoff, job?.prompt ?? buildPrompt(agent, run.instruction), !job && mode === "plan" ? PLAN_PROMPT : ""].filter(Boolean).join("\n\n---\n\n"),
         resumeSessionId: canResume ? session : undefined,
         fullAccess,
+        mode,
         timeoutMs: job ? config.taskTimeoutMs : config.commandTimeoutMs,
-        ...(job && { readOnly: job.readOnly, protect: job.protect, tools: job.tools, budgetUsd: config.taskBudgetUsd }),
+        ...(job && { protect: job.protect, tools: job.tools, budgetUsd: config.taskBudgetUsd }),
         onSession: (sessionId) => {
           if (job) job.onSession(sessionId);
           else db.saveSession(agent._id, sessionId);
@@ -686,6 +702,7 @@ export class Runtime {
       brief: agent.brief ?? "",
       status: agent.status,
       full_access: agent.full_access === true,
+      mode: null,
       account_id: "",
       last_run: null,
       worktree: null,

@@ -82,12 +82,20 @@ Add a project folder with **+**, then write what you want done. The folder has t
 The tree shows who waits for whom: a moving line means work in progress. An agent's **Account** can be changed while it does not
 work, and the new account is told what happened so far. Sub-agents exist for their goal only and are not in the portal.
 
-In a goal, agents always work in the sandbox, also those with full access. A new copy has no ignored files such as
+In a goal, agents always work in the sandbox, also those with full access, and in the goal's mode. A new copy has no ignored files such as
 `node_modules` or `.env`, so expect a question when a task has to install something. The manager can't start more managers.
 
 **Pause** lets running work finish and starts nothing new. **Stop all** in the top bar stops every agent and pauses every
 goal. After that, or at your usage limit, **Go on** lets the stopped tasks run again. **Cancel goal** removes the copies, and work that was not merged stays on its branches. After a restart nothing
 runs again by itself: the goal is paused and says what was interrupted.
+
+## Modes
+
+**Mode** says how much agents do without asking: **Manual**, **Accept edits**, **Plan** or **Auto**. Choose it under a new goal, at the top of a
+goal, or at the top of a single agent. It counts from the next task or message on. A goal is always planned first, so it has no Plan mode.
+
+Critical actions ask in every mode, and the question says why. See [the runtime's README](../agent-bridge/README.md) for the whole list
+and its limits.
 
 ## Accounts
 
@@ -134,7 +142,7 @@ To look at once, choose **Check for updates…** in the menu bar. Versions up to
 
 By hand: quit it, replace it in Applications and open it. A runtime started by the older version still runs: the app offers to
 stop it, then start the new one. The new version changes the local database, and older versions refuse to open it
-afterwards. A copy from before is `~/.pcc/backups/before-version-5.db`.
+afterwards. A copy from before is `~/.pcc/backups/before-version-6.db`.
 
 ## Good to know
 

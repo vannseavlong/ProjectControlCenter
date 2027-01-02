@@ -1,4 +1,4 @@
-import type { AgentEvent, Decision, ProviderId } from "@pcc/protocol";
+import type { AgentEvent, AgentMode, Decision, ProviderId } from "@pcc/protocol";
 
 /** Something the agent can call in this program. */
 export interface TurnTool {
@@ -17,10 +17,9 @@ export interface TurnOptions {
   prompt: string;
   /** Continue this session. If the vendor no longer has it, the provider starts a new one. */
   resumeSessionId?: string;
-  /** True: every tool runs without asking, so `onApproval` is never called. */
+  /** True: no sandbox, and `mode` does not count. Claude still asks about critical actions, see gate.ts. Codex never asks. */
   fullAccess: boolean;
-  /** The agent can read the project and call `tools`, but change nothing. */
-  readOnly?: boolean;
+  mode: AgentMode;
   /** Files and folders its commands must not change. Its commands are then in the sandbox in any case. */
   protect?: string[];
   tools?: TurnTool[];

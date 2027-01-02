@@ -31,6 +31,7 @@ function start(prompt: string, extra: Partial<TurnOptions> = {}) {
     cwd: dir,
     prompt,
     fullAccess: false,
+    mode: "auto",
     timeoutMs: 10_000,
     onSession: (id) => seen.sessions.push(id),
     onProcess: () => {},
@@ -136,7 +137,7 @@ it("shows an edit before it asks about it, and refuses one it can't show", async
 
 it("lets a manager read and use its tools only", async () => {
   const tools = [{ name: "propose_tasks", description: "Plan", schema: { type: "object" }, run: async (input: unknown) => `got ${JSON.stringify(input)}` }];
-  const { turn } = start("tool", { readOnly: true, tools });
+  const { turn } = start("tool", { mode: "plan", tools });
   expect(await turn.done).toMatchObject({ text: 'true: got {"a":1}' });
   expect(server().args!.at(-1)).toContain('extends=":read-only"');
   expect(sent("thread/start")).toMatchObject([{ approvalPolicy: "never", dynamicTools: [{ type: "function", name: "propose_tasks" }] }]);
@@ -186,4 +187,10 @@ it("says what is wrong: signed out, too old, missing, crashed", async () => {
   expect(await codexProvider.whoIsSignedIn(null)).toEqual({ signed_in: false, detail: null });
   config.codexBin = "/nowhere/codex";
   expect((await start("hello").turn.done).text).toMatch(/not installed/);
+});
+
+it("refuses the modes it can't keep, without starting Codex", async () => {
+  for (const mode of ["manual", "accept_edits"] as const) {
+    expect(await start("hello", { mode }).turn.done).toMatchObject({ outcome: "failed", text: expect.stringContaining("can't work in this mode") });
+  }
 });

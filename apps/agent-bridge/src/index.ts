@@ -162,6 +162,8 @@ async function main(): Promise<void> {
       },
       "goals.create": (params) => running.createGoal(params),
       "goals.use_account": ({ goal_id, agent_id, account_id }) => running.useAccountInGoal(goal_id, agent_id, account_id),
+      "goals.set_mode": ({ goal_id, mode }) => running.goals.setMode(goal_id, mode),
+      "agents.set_mode": ({ agent_id, mode }) => running.setMode(agent_id, mode),
       "goals.start": ({ goal_id, plan }) => running.goals.start(goal_id, plan),
       "goals.drop": ({ goal_id, plan }) => running.goals.drop(goal_id, plan),
       "goals.message": ({ goal_id, text }) => running.goals.message(goal_id, text),

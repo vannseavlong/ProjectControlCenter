@@ -1,4 +1,4 @@
-import { PROTOCOL_VERSION, type Decision, type ProjectFolder, type RuntimeMethod, type RuntimeMethods } from "@pcc/protocol";
+import { PROTOCOL_VERSION, type AgentMode, type Decision, type ProjectFolder, type RuntimeMethod, type RuntimeMethods } from "@pcc/protocol";
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { errorText } from "./format";
 import { RuntimeClient } from "./runtime";
@@ -20,6 +20,7 @@ export interface Runtime {
   stop(runId: string): Promise<boolean>;
   answer(approvalId: string, decision: Decision): Promise<boolean>;
   forget(agentId: string): Promise<boolean>;
+  setMode(agentId: string, mode: AgentMode | null): Promise<void>;
   addProject(folder: string): Promise<ProjectFolder>;
   removeProject(projectId: string): Promise<void>;
   createWorktree(agentId: string): Promise<void>;
@@ -109,6 +110,10 @@ export function useRuntime(): Runtime {
         const { kept_branches } = await call("worktrees.remove", { agent_id: agentId });
         dispatch({ type: "worktree", agentId, worktree: null });
         return kept_branches;
+      },
+      setMode: async (agentId: string, mode: AgentMode | null) => {
+        await call("agents.set_mode", { agent_id: agentId, mode });
+        dispatch({ type: "mode", agentId, mode });
       },
       addProject: async (folder: string) => {
         const project = await call("projects.add", { folder });

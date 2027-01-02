@@ -30,7 +30,7 @@ const agent = (fields: Partial<AgentInfo> = {}): AgentInfo => ({
   folder: "/tmp",
   brief: "",
   status: "active",
-  full_access: false,
+  full_access: false, mode: null,
   account_id: "claude",
   last_run: null,
   worktree: null,

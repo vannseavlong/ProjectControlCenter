@@ -156,8 +156,8 @@ it("splits a goal, runs what can run at once, and merges only when the owner say
   const [one, two] = [open("T1")!, open("T2")!];
   expect(one.options.cwd).not.toBe(two.options.cwd);
   // Another agent wrote the instructions, so not even an agent with full access gets it here.
-  expect([one.options.fullAccess, one.options.readOnly]).toEqual([false, false]);
-  expect(turns[0]!.options).toMatchObject({ fullAccess: false, readOnly: true });
+  expect([one.options.fullAccess, one.options.mode]).toEqual([false, "auto"]);
+  expect(turns[0]!.options).toMatchObject({ fullAccess: false, mode: "plan" });
 
   await work("T1", "api.txt");
   expect(await review("accept_task", "T1")).toMatch(/accepted/);
@@ -536,7 +536,7 @@ it("lets a manager make its own team, and asks the owner only once", async () =>
 
   runtime.goals.start(id, goalNow(id).plan);
   await until(() => open("T1") && open("T2")); // At the same time.
-  expect(open("T1")!.options).toMatchObject({ fullAccess: false, readOnly: false });
+  expect(open("T1")!.options).toMatchObject({ fullAccess: false, mode: "auto" });
   await work("T1", "api.txt");
   await work("T2", "page.txt");
   const reviewing = await until(() => open("manager"));
@@ -571,3 +571,38 @@ it("refuses a folder that no goal could work in", async () => {
   await expect(runtime.addProject("/tmp")).rejects.toThrow(/not in a Git repository/);
   expect(() => runtime.createGoal({ project_id: "x", text: "y" })).toThrow(/no such project/);
 });
+
+it("gives the sub-agents the goal's mode from their next turn on, and never the manager", async () => {
+  const goal = await planned(task("a", "ada"), task("b", "ada"));
+  runtime.goals.setMode(goal.id, "manual");
+  runtime.goals.start(goal.id, goal.plan);
+  expect((await until(() => open("T1"))).options.mode).toBe("manual");
+  runtime.goals.setMode(goal.id, "accept_edits");
+  await work("T1", "a.txt");
+  const manager = await until(() => open("manager"));
+  expect(manager.options.mode).toBe("plan");
+  await review("accept_task", "T1");
+  expect((await until(() => open("T2"))).options.mode).toBe("accept_edits");
+}, 20_000);
+
+it("uses a mode chosen for a single agent instead of its full access", async () => {
+  const turn = async (text: string) => {
+    await runtime.send("ada", text);
+    return until(() => turns.find(({ over }) => !over));
+  };
+  const first = await turn("one");
+  expect(first.options.fullAccess).toBe(true);
+  first.end();
+  await until(() => runtime.activeRuns().length === 0);
+
+  await runtime.setMode("ada", "plan");
+  expect((await runtime.agents()).find(({ id }) => id === "ada")!.mode).toBe("plan");
+  const second = await turn("two");
+  expect(second.options).toMatchObject({ fullAccess: false, mode: "plan", prompt: expect.stringContaining("plan mode") });
+  second.end();
+  await until(() => runtime.activeRuns().length === 0);
+
+  await runtime.setMode("ada", null);
+  expect((await turn("three")).options.fullAccess).toBe(true);
+  await expect(runtime.setMode("nobody", "auto")).rejects.toThrow();
+}, 20_000);

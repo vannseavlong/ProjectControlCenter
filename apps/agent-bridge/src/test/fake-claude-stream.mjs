@@ -66,6 +66,13 @@ function callServer(server_name, message) {
   return new Promise((resolve) => waiting.set(request_id, (response) => resolve(response.mcp_response.result)));
 }
 
+/** What the program that started this one says before a tool runs. */
+function beforeTool(tool_name, tool_input) {
+  const request_id = `hook-${waiting.size}`;
+  print({ type: "control_request", request_id, request: { subtype: "hook_callback", callback_id: "gate", input: { hook_event_name: "PreToolUse", tool_name, tool_input } } });
+  return new Promise((resolve) => waiting.set(request_id, (response) => resolve(response.hookSpecificOutput?.permissionDecision ?? "mode decides")));
+}
+
 /** Asks and waits for the answer. */
 function ask(id, tool_name, input) {
   const tool_use_id = `tool-${id}`;
@@ -134,6 +141,11 @@ async function runTurn() {
     const answers = [await call(2, "add", { a: 1, b: 2 }), await call(3, "add", {}), await call(4, "nothing", {})];
     return result({ result: JSON.stringify({ tools, answers: answers.map(({ content, isError }) => [content[0].text, isError]) }) });
   }
+  if (prompt.includes("GATE")) {
+    const answers = [];
+    for (const input of [{ command: "ls" }, { command: "git push" }, { command: "ls", dangerouslyDisableSandbox: true }]) answers.push(await beforeTool("Bash", input));
+    return result({ result: answers.join(", ") });
+  }
   if (prompt.includes("HANG")) return;
   if (prompt.includes("CRASH")) {
     writeSync(1, "Segmentation something\n");
@@ -196,8 +208,14 @@ if (process.env.FAKE_CLAUDE_CLOSED_STDIN) {
       prompt = message.message.content;
       void runTurn();
     } else if (message.request?.subtype === "initialize") {
+      if (process.env.FAKE_CLAUDE_NO_HOOKS) {
+        print({ type: "control_response", response: { subtype: "error", request_id: message.request_id, error: "unknown field hooks" } });
+        return;
+      }
       const answer = () => print({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: {} } });
-      void callServer(message.request.sdkMcpServers[0], { method: "initialize", id: 0, params: { protocolVersion: "x" } }).then(answer);
+      const [server] = message.request.sdkMcpServers ?? [];
+      if (!server) answer();
+      else void callServer(server, { method: "initialize", id: 0, params: { protocolVersion: "x" } }).then(answer);
     } else if (message.type === "control_request") {
       interrupt(message.request_id);
     } else if (message.response.subtype === "error") {

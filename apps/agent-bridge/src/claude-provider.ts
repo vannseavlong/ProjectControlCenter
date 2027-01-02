@@ -2,8 +2,9 @@ import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child
 import { randomUUID } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
-import type { AgentEvent, Decision } from "@pcc/protocol";
+import type { AgentEvent, AgentMode, Decision } from "@pcc/protocol";
 import { config } from "./config";
+import { criticalReason } from "./gate";
 import { logger } from "./logger";
 import type { Provider, Turn, TurnOptions, TurnResult, TurnTool } from "./provider";
 import { agentSettings, providerEnv, TOOL_SERVER } from "./sandbox";
@@ -23,6 +24,7 @@ import { escalate, failure, isoTime, keepAwake, lineReader, record, runVendor, s
 type LaunchResult = TurnResult & { sessionMissing: boolean };
 
 const INITIALIZE = "initialize";
+const GATE = "gate";
 const PREVIEW_LENGTH = 2_000;
 const DENIED_LENGTH = 300;
 const NEEDED_FLAGS = [
@@ -149,10 +151,12 @@ class Launch {
     if (pid === undefined) return;
     keepAwake(pid);
     safely("onProcess", () => options.onProcess(pid));
-    if (options.tools) {
-      const request = { subtype: "initialize", sdkMcpServers: [TOOL_SERVER] };
-      this.send({ type: "control_request", request_id: INITIALIZE, request });
-    } else this.sendPrompt();
+    const request = {
+      subtype: "initialize",
+      hooks: { PreToolUse: [{ matcher: null, hookCallbackIds: [GATE] }] },
+      ...(options.tools && { sdkMcpServers: [TOOL_SERVER] }),
+    };
+    this.send({ type: "control_request", request_id: INITIALIZE, request });
   }
 
   private sendPrompt(): void {
@@ -255,7 +259,14 @@ class Launch {
         this.turnBegan = true;
         return this.readControlRequest(message);
       case "control_response":
-        if (record(message.response).request_id === INITIALIZE) this.sendPrompt();
+        if (record(message.response).request_id === INITIALIZE) {
+          // Without the gate nothing may run.
+          if (record(message.response).subtype === "success") this.sendPrompt();
+          else {
+            this.stderr += `Claude did not accept the check of critical actions: ${String(record(message.response).error)}`;
+            signalGroup(this.child, "SIGKILL");
+          }
+        }
         return;
       case "control_cancel_request":
         return this.withdraw(message.request_id);
@@ -282,6 +293,11 @@ class Launch {
       );
       return;
     }
+    if (request.subtype === "hook_callback" && request.callback_id === GATE) {
+      const call = record(request.input);
+      this.reply(requestId, this.mustAsk(String(call.tool_name), record(call.tool_input)) ? ASK_FIRST : {});
+      return;
+    }
     if (request.subtype !== "can_use_tool") {
       const error = `not supported: ${String(request.subtype)}`;
       this.send({ type: "control_response", response: { subtype: "error", request_id: requestId, error } });
@@ -292,11 +308,21 @@ class Launch {
     if (this.endReason || this.result || this.exited) {
       this.undecided.add(request.tool_use_id);
       this.reply(requestId, { behavior: "deny", message: "The turn is over." });
-    } else if (this.options.fullAccess) {
+    } else if (this.options.fullAccess && !this.mustAsk(tool, input)) {
       this.reply(requestId, { behavior: "allow", updatedInput: input });
     } else {
       this.ask(requestId, { tool, input, toolUseId: request.tool_use_id });
     }
+  }
+
+  /** Checked before every tool, in every mode. Claude then asks, whatever its mode or settings say. */
+  private mustAsk(tool: string, input: Json): boolean {
+    return (!this.options.fullAccess && input[OUTSIDE] === true) || this.critical(tool, input) !== null;
+  }
+
+  private critical(tool: string, input: Json): string | null {
+    const { cwd, fullAccess, protect, accountFolder } = this.options;
+    return criticalReason(tool, input, { cwd, sandboxed: !fullAccess && (config.sandbox || !!protect), accountFolder });
   }
 
   /** Answers one message of the Model Context Protocol. Never rejects. */
@@ -330,8 +356,9 @@ class Launch {
     this.open.set(requestId, request);
     this.clock.pause();
     const { tool, input } = request;
+    const reason = this.critical(tool, input);
     const asked = safely("onApproval", () =>
-      this.options.onApproval({ requestId, tool: toolLabel(tool, input), detail: describeInput(tool, input) }),
+      this.options.onApproval({ requestId, tool: reason ? `${toolLabel(tool, input)}: ${reason}` : toolLabel(tool, input), detail: describeInput(tool, input) }),
     );
     // Nobody knows about the request, so nobody would ever answer it.
     if (!asked) this.answer(requestId, "deny");
@@ -426,13 +453,20 @@ class Launch {
   }
 }
 
+const ASK_FIRST = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: "The owner decides about critical actions." } };
+
+/** Claude's own plan mode writes its plan to a file and asks about plain commands. Ours is a sandbox that can't be written in. */
+const CLAUDE_MODE: Record<AgentMode, string> = { manual: "manual", accept_edits: "acceptEdits", plan: "acceptEdits", auto: "auto" };
+
 function cliArgs(options: TurnOptions, sessionArgs: string[]): string[] {
-  const { cwd, fullAccess, readOnly = false, protect, tools, budgetUsd } = options;
-  const settings = agentSettings({ cwd, readOnly, protect, hasTools: !!tools });
+  const { cwd, fullAccess, mode, protect, tools, budgetUsd } = options;
+  const readOnly = !fullAccess && mode === "plan";
+  const settings = agentSettings({ cwd, mode, protect, hasTools: !!tools });
   const servers = { mcpServers: { [TOOL_SERVER]: { type: "sdk", name: TOOL_SERVER } } };
-  const permissionArgs = fullAccess
-    ? ["--permission-mode", "bypassPermissions"]
-    : ["--permission-mode", "acceptEdits", "--permission-prompt-tool", "stdio", "--settings", settings];
+  const permissionArgs = [
+    ...["--permission-mode", fullAccess ? "bypassPermissions" : CLAUDE_MODE[mode], "--permission-prompt-tool", "stdio"],
+    ...(fullAccess ? [] : ["--settings", settings]),
+  ];
   return [
     "-p",
     ...["--input-format", "stream-json", "--output-format", "stream-json"],

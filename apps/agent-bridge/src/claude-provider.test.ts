@@ -35,6 +35,7 @@ function start(prompt: string, extra: Partial<TurnOptions> = {}) {
     cwd: dir,
     prompt,
     fullAccess: false,
+    mode: "accept_edits",
     timeoutMs: 10_000,
     onSession: (id) => seen.sessions.push(id),
     onProcess: (pid) => seen.pids.push(pid),
@@ -44,7 +45,7 @@ function start(prompt: string, extra: Partial<TurnOptions> = {}) {
     ...extra,
   });
   const asked = (count = 1) => vi.waitFor(() => expect(seen.approvals).toHaveLength(count), 5_000);
-  const prompted = () => vi.waitFor(() => expect(logged().some((entry) => entry.stdin)).toBe(true), 5_000);
+  const prompted = () => vi.waitFor(() => expect(logged().some((entry) => entry.stdin?.type === "user")).toBe(true), 5_000);
   return { turn, seen, asked, prompted };
 }
 
@@ -72,22 +73,52 @@ it("runs a turn and reports session, process and answer", async () => {
   expect(args!.join(" ")).toContain("--permission-mode acceptEdits --permission-prompt-tool stdio");
 });
 
-it("does not ask with full access", async () => {
-  const { turn, seen } = start("ASK", { fullAccess: true });
-  expect((await turn.done).text).toBe("allow");
-  expect(seen.approvals).toEqual([]);
+it("asks with full access about critical actions only", async () => {
+  const { turn, seen, asked } = start("ASK TWO", { fullAccess: true });
+  await asked(2);
+  expect(seen.approvals.map(({ tool }) => tool)).toEqual(["Bash: pushes code", "Write: changes a file outside the project"]);
+  turn.answer("r1", "deny");
+  turn.answer("r2", "allow");
+  expect((await turn.done).text).toBe("deny allow");
   expect(launches()[0]).toContain("bypassPermissions");
-  expect(launches()[0]).not.toContain("--permission-prompt-tool");
+
+  const other = start("ASK MCP", { fullAccess: true });
+  expect((await other.turn.done).text).toBe("allow");
+  expect(other.seen.approvals).toEqual([]);
+});
+
+it("tells Claude before each tool whether it has to ask, in every mode", async () => {
+  for (const mode of ["manual", "accept_edits", "plan", "auto"] as const) {
+    expect((await start("GATE", { mode }).turn.done).text).toBe("mode decides, ask, ask");
+  }
+  // There is no sandbox to leave.
+  expect((await start("GATE", { fullAccess: true }).turn.done).text).toBe("mode decides, ask, mode decides");
+});
+
+it("runs nothing when Claude does not take the gate", async () => {
+  vi.stubEnv("FAKE_CLAUDE_NO_HOOKS", "1");
+  const result = await start("hello").turn.done;
+  expect(result).toMatchObject({ outcome: "failed", text: expect.stringContaining("did not accept the check of critical actions") });
+  expect(logged().some(({ stdin }) => stdin?.type === "user")).toBe(false);
+});
+
+it("starts each mode with what it may do", async () => {
+  for (const mode of ["manual", "accept_edits", "plan", "auto"] as const) await start("hello", { mode }).turn.done;
+  const seen = launches().map((args) => {
+    const after = (flag: string) => args[args.indexOf(flag) + 1]!;
+    const { sandbox } = JSON.parse(after("--settings"));
+    return [after("--permission-mode"), sandbox.autoAllowBashIfSandboxed, sandbox.filesystem.denyWrite.includes(dir), after("--disallowedTools").includes("Write")];
+  });
+  expect(seen).toEqual([["manual", false, false, false], ["acceptEdits", false, false, false], ["acceptEdits", true, true, true], ["auto", true, false, false]]);
 });
 
 it("runs commands in the sandbox, asks for all others, and keeps the bridge's own files and credentials away", async () => {
   vi.stubEnv("ADMIN_OAUTH_REFRESH_TOKEN", "test");
-  await start("hello").turn.done;
+  await start("hello", { mode: "auto" }).turn.done;
   await start("hello", { fullAccess: true }).turn.done;
   const [limited, full] = launches();
   const settings = JSON.parse(limited![limited!.indexOf("--settings") + 1]!);
-  expect(settings.permissions.ask).toEqual(["Bash"]);
-  expect(settings.sandbox).toMatchObject({ enabled: true, autoAllowBashIfSandboxed: true });
+  expect(settings.sandbox).toMatchObject({ enabled: true, autoAllowBashIfSandboxed: true, network: { deniedDomains: ["*"] } });
   for (const name of ["bridge.env", "pcc.db", "runtime.sock", "backups"]) {
     expect(settings.sandbox.filesystem.denyRead).toContain(join(config.stateDir, name));
   }
@@ -102,7 +133,7 @@ it("says when a command would leave the sandbox, and which server it wants to re
   const { turn, seen, asked } = start("ASK SANDBOX");
   await asked(2);
   expect(seen.approvals).toEqual([
-    { requestId: "r1", tool: "Bash outside the sandbox", detail: "git push" },
+    { requestId: "r1", tool: "Bash outside the sandbox: pushes code", detail: "git push" },
     { requestId: "r2", tool: "Network access", detail: "a.test" },
   ]);
   turn.answer("r1", "allow");
@@ -121,7 +152,7 @@ it("offers this program's tools before the prompt arrives, and tells the agent w
       return String(a + b);
     },
   };
-  const { turn } = start("TOOLS", { tools: [add], readOnly: true, protect: ["/shared/.git"], budgetUsd: 3 });
+  const { turn } = start("TOOLS", { tools: [add], mode: "plan", protect: ["/shared/.git"], budgetUsd: 3 });
   expect(JSON.parse((await turn.done).text)).toEqual({
     tools: [{ name: "add", description: "Adds", inputSchema: { type: "object" } }],
     answers: [["3", false], ["Two numbers, please.", true], ["There is no such tool.", true]],
@@ -139,7 +170,7 @@ it("offers this program's tools before the prompt arrives, and tells the agent w
 it("passes on an approval with the unchanged input", async () => {
   const { turn, seen, asked } = start("ASK");
   await asked();
-  expect(seen.approvals).toEqual([{ requestId: "r1", tool: "Bash", detail: "git push" }]);
+  expect(seen.approvals).toEqual([{ requestId: "r1", tool: "Bash: pushes code", detail: "git push" }]);
   turn.answer("unknown", "deny");
   turn.answer("r1", "allow");
   turn.answer("r1", "deny");
@@ -157,7 +188,7 @@ it("passes on a denial and lists it once", async () => {
 it("keeps two open approvals apart and shows all of an input that has a say", async () => {
   const { turn, seen, asked } = start("ASK TWO");
   await asked(2);
-  expect(seen.approvals[1]).toEqual({ requestId: "r2", tool: "Write", detail: '{"file_path":"/a","content":"é"}' });
+  expect(seen.approvals[1]).toEqual({ requestId: "r2", tool: "Write: changes a file outside the project", detail: '{"file_path":"/a","content":"é"}' });
   turn.answer("r2", "deny");
   turn.answer("r1", "allow");
   expect(await turn.done).toMatchObject({ text: "allow deny", denied: ['Write: {"file_path":"/a","content":"é"}'] });
