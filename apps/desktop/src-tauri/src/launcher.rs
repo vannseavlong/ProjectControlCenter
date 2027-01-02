@@ -6,10 +6,11 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
-use std::path::Path;
-use std::process::{Command, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{ChildStdin, Command, Stdio};
+use std::sync::Mutex;
 use std::thread;
-use tauri::{path::BaseDirectory, AppHandle, Manager};
+use tauri::{path::BaseDirectory, AppHandle, Manager, State};
 
 const LOG_KEPT_BYTES: u64 = 5 * 1024 * 1024;
 const TAIL_BYTES: u64 = 4 * 1024;
@@ -50,10 +51,7 @@ pub async fn start_runtime(app: AppHandle) -> Result<(), String> {
     if !env_file().is_file() {
         return Err(format!("{} does not exist yet.", env_file().display()));
     }
-    let bundled = |name: &str| {
-        app.path().resolve(format!("runtime/{name}"), BaseDirectory::Resource).map_err(|err| err.to_string())
-    };
-    let (node, bridge) = (bundled("node")?, bundled("bridge.mjs")?);
+    let (node, bridge) = (bundled(&app, "node")?, bundled(&app, "bridge.mjs")?);
     // macOS runs a download from a temporary copy until it was moved. That copy goes away with the app, the runtime stays.
     if [&node, &bridge].iter().any(|path| is_temporary(path)) {
         return Err("Drag the app to Applications first, then open it from there.".into());
@@ -83,6 +81,43 @@ pub async fn start_runtime(app: AppHandle) -> Result<(), String> {
     }
     let mut child = command.spawn().map_err(|err| format!("Could not start the agent runtime: {err}"))?;
     thread::spawn(move || child.wait()); // Otherwise it stays as a zombie after it ended.
+    Ok(())
+}
+
+fn bundled(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
+    app.path().resolve(format!("runtime/{name}"), BaseDirectory::Resource).map_err(|err| err.to_string())
+}
+
+/// The running sign-in's stdin. It ends when this is dropped, so also when the app quits.
+#[derive(Default)]
+pub struct SignIn(Mutex<Option<ChildStdin>>);
+
+/// Renews the Google sign-in in the browser. Returns when the owner is done there, see apps/agent-bridge/src/sign-in.ts.
+#[tauri::command]
+pub async fn sign_in(app: AppHandle, current: State<'_, SignIn>) -> Result<(), String> {
+    let mut child = Command::new(bundled(&app, "node")?)
+        .arg(bundled(&app, "sign-in.mjs")?)
+        .arg(env_file())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|err| format!("Could not start the sign-in: {err}"))?;
+    *current.0.lock().unwrap() = child.stdin.take(); // `wait_with_output` would close it.
+    let output = tauri::async_runtime::spawn_blocking(move || child.wait_with_output())
+        .await
+        .map_err(|err| err.to_string())?
+        .map_err(|err| err.to_string())?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let reason = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    Err(if reason.is_empty() { "The sign-in stopped unexpectedly. Please try again.".into() } else { reason })
+}
+
+#[tauri::command]
+pub async fn sign_in_cancel(current: State<'_, SignIn>) -> Result<(), String> {
+    current.0.lock().unwrap().take();
     Ok(())
 }
 

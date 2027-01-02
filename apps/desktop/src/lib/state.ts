@@ -55,6 +55,10 @@ export type Action =
 const ENDED = new Set<Run["status"]>(["done", "failed", "stopped", "interrupted"]);
 export const isOver = (run: Run): boolean => ENDED.has(run.status);
 
+/** Something would be cut short if the runtime ended now. */
+export const isWorking = (state: State): boolean =>
+  Object.values(state.runs).some((run) => !isOver(run)) || state.goals.some(({ status }) => status === "planning" || status === "running");
+
 /** A read that crossed with an event must not bring an ended run back to life. */
 function mergeRuns(known: Record<string, Run>, runs: Run[]): Record<string, Run> {
   const merged = { ...known };

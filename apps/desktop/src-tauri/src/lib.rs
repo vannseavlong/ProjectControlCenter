@@ -9,6 +9,7 @@ mod launcher;
 mod paths;
 mod speech;
 mod terminal;
+mod update;
 mod watcher;
 
 use std::process::Command;
@@ -63,21 +64,43 @@ fn notify(app: &AppHandle, notice: Notice) {
     }
 }
 
+fn new_version(version: &str) -> Notice {
+    Notice { title: format!("Version {version} is available"), body: "Open Project Control Center to update.".into() }
+}
+
+/// From the menu bar. Answers in any case, the window shows only that there is a new version.
+fn check_for_update(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let notice = match update::check(&app).await {
+            Ok(Some(_)) => return show_window(&app),
+            Ok(None) => Notice { title: "You have the newest version".into(), body: app.package_info().version.to_string() },
+            Err(_) => Notice { title: "Could not check for updates".into(), body: "Check your internet connection and try again.".into() },
+        };
+        let _ = app.notification().builder().title(notice.title).body(notice.body).show();
+    });
+}
+
 fn set_up_tray(app: &App) -> tauri::Result<()> {
     let status = MenuItem::with_id(app, "status", describe(None), false, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", "Open Project Control Center", true, None::<&str>)?;
+    let update = MenuItem::with_id(app, "update", "Check for updates…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit (agents keep working)", true, None::<&str>)?;
     let line = PredefinedMenuItem::separator(app)?;
     let tray = TrayIconBuilder::new()
         .icon_templated(include_image!("icons/tray.png"))
-        .menu(&Menu::with_items(app, &[&status, &line, &open, &quit])?)
+        .menu(&Menu::with_items(app, &[&status, &line, &open, &update, &quit])?)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => show_window(app),
+            "update" => check_for_update(app.clone()),
             "quit" => app.exit(0),
             _ => {}
         })
         .build(app)?;
 
+    if !cfg!(debug_assertions) {
+        let handle = app.handle().clone();
+        update::watch(app.handle().clone(), move |version| notify(&handle, new_version(version)));
+    }
     let handle = app.handle().clone();
     watcher::watch(
         move |counts| {
@@ -94,13 +117,18 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show_window(app)))
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(update::Updates::default())
         .manage(connection::Connection::default())
         .manage(terminal::Terminals::default())
+        .manage(launcher::SignIn::default())
         .invoke_handler(tauri::generate_handler![
             connection::connect,
             connection::send_line,
             launcher::runtime_info,
             launcher::start_runtime,
+            launcher::sign_in,
+            launcher::sign_in_cancel,
             terminal::terminal_open,
             terminal::terminal_write,
             terminal::terminal_shown,
@@ -109,6 +137,9 @@ pub fn run() {
             speech::speech_start,
             speech::speech_stop,
             speech::speech_cancel,
+            update::update_found,
+            update::update_install,
+            update::update_restart,
             open_url
         ])
         .setup(|app| Ok(set_up_tray(app)?))

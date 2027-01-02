@@ -53,6 +53,7 @@ export default async function DownloadPage() {
             <li key={step}>{step}</li>
           ))}
         </ol>
+        <p className="text-sm text-muted-foreground">You need this page once per Mac. After version 0.2.0 the app tells you about new versions and installs them itself.</p>
         <p className="text-sm text-muted-foreground">
           If the runtime does not start after that, run this in Terminal and open the app again:{" "}
           <code className="font-mono text-xs [overflow-wrap:anywhere]">xattr -dr com.apple.quarantine &quot;/Applications/Project Control Center.app&quot;</code>

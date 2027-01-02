@@ -22,8 +22,9 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
 await build({
-  entryPoints: [join(bridge, "src/index.ts")],
-  outfile: join(out, "bridge.mjs"),
+  entryPoints: { bridge: join(bridge, "src/index.ts"), "sign-in": join(bridge, "src/sign-in-cli.ts") },
+  outdir: out,
+  outExtension: { ".js": ".mjs" },
   bundle: true,
   platform: "node",
   format: "esm",

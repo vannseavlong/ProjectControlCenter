@@ -1,7 +1,7 @@
 import type { AccountInfo, AgentInfo, Approval, Goal, Run, RunEvent, RunEventRecord, RuntimeStatus, Task } from "@pcc/protocol";
 import { describe, expect, it } from "vitest";
 import { describeUsage } from "./format";
-import { agentState, currentLimits, limitHolds, byProject, currentRun, CUT, goalIsOpen, goalNeedsOwner, knownAgents, initialState, openApprovals, reduce, runsOf, taskColumns, type State } from "./state";
+import { agentState, currentLimits, limitHolds, byProject, currentRun, CUT, goalIsOpen, goalNeedsOwner, isWorking, knownAgents, initialState, openApprovals, reduce, runsOf, taskColumns, type State } from "./state";
 
 const run = (id: string, status: Run["status"], fields: Partial<Run> = {}): Run => ({
   id,
@@ -204,4 +204,15 @@ it("never shows usage that was not reported as zero", () => {
   const week = { runs: 3, unmeasured: 1, input_tokens: 1_200, output_tokens: 30, cost_usd: null };
   expect(describeUsage(week).join("; ")).toMatch(/^3 runs; 1\.2K tokens read, 30 written; 1 of them gave no token count, so this is incomplete$/);
   expect(describeUsage({ ...week, runs: 1, unmeasured: 1 })).toEqual(["1 run", "No token count was reported, so this is incomplete"]);
+});
+
+describe("isWorking", () => {
+  const having = (runs: Run[], goals: Goal[] = []): State => ({ ...initialState, runs: Object.fromEntries(runs.map((one) => [one.id, one])), goals });
+  it("holds back an update while anything would be cut short", () => {
+    for (const one of ["queued", "running", "waiting"] as const) expect(isWorking(having([run("r1", one)]))).toBe(true);
+    expect(isWorking(having([], [{ status: "planning" } as Goal]))).toBe(true);
+  });
+  it("does not for what has ended or is paused", () => {
+    expect(isWorking(having([run("r1", "done"), run("r2", "interrupted")], [{ status: "paused" } as Goal]))).toBe(false);
+  });
 });

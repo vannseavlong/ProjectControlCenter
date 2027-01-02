@@ -12,9 +12,11 @@ import { NewGoal } from "./components/NewGoal";
 import { PortalLink } from "./components/PortalLink";
 import { Sidebar } from "./components/Sidebar";
 import { StartRuntime } from "./components/StartRuntime";
+import { UpdateBar } from "./components/UpdateBar";
 import type { Place } from "./lib/commands";
 import { describeLimit, errorText, resetText, STATE_TONE, timeAgo } from "./lib/format";
-import { agentState, currentLimits, goalNeedsOwner, isOver, knownAgents, limitHolds, openApprovals } from "./lib/state";
+import { isSignInError } from "./lib/start-problem";
+import { agentState, currentLimits, goalNeedsOwner, isWorking, knownAgents, limitHolds, openApprovals } from "./lib/state";
 import { useRuntime, type Runtime } from "./lib/useRuntime";
 
 function useNow(): number {
@@ -28,6 +30,17 @@ function useNow(): number {
 
 export function App() {
   const runtime = useRuntime();
+  return (
+    <div className="flex h-full flex-col">
+      <UpdateBar runtime={runtime} />
+      <div className="min-h-0 flex-1">
+        <Screen runtime={runtime} />
+      </div>
+    </div>
+  );
+}
+
+function Screen({ runtime }: { runtime: Runtime }) {
   const { state, supported } = runtime;
   const now = useNow();
   /** Agents opened as tabs, and the one in front. Null: the command center. */
@@ -84,7 +97,7 @@ export function App() {
 
   if (state.connection === "connecting") return null; // Takes a moment only.
   // Before the first connection there is nothing to show. Later the last known state stays on screen.
-  if (!online && (!state.status || !supported)) return <StartRuntime />;
+  if (!online && (!state.status || !supported)) return <StartRuntime auto={!state.status} />;
   if (!supported) return <TooOld onStop={(state.status?.protocol ?? 0) >= 2 ? runtime.shutdown : null} />;
 
   return (
@@ -97,7 +110,7 @@ export function App() {
         <CommandBar runtime={runtime} context={{ agentId: current?.id ?? null, goalId: goal?.id ?? null }} now={now} onOpen={go} />
         <div className="min-h-0 flex-1 overflow-hidden">
         {!online ? (
-          <StartRuntime />
+          <StartRuntime auto={false} />
         ) : showAccounts ? (
           <AccountsPane accounts={state.accounts} agents={state.agents} call={runtime.call} now={now} />
         ) : goalId === "new" ? (
@@ -122,7 +135,9 @@ export function App() {
             {state.agentsError ? (
               <p role="alert" className="mb-4 break-words text-sm text-destructive">
                 {state.agents ? "The list of agents may be out of date. " : "Could not read your agents. "}
-                {state.agentsError}
+                {isSignInError(state.agentsError)
+                  ? "Google no longer accepts the saved sign-in. Choose “Stop runtime”, then start it again to sign in."
+                  : state.agentsError}
               </p>
             ) : null}
             {agents.length === 0 && state.agents === null ? (
@@ -208,7 +223,7 @@ function TopBar({ runtime: { state, refreshAgents, shutdown, call } }: { runtime
         <Button
           variant="ghost"
           className="h-8 text-xs text-destructive"
-          disabled={!online || (!runs.some((run) => !isOver(run)) && !state.goals.some(({ status }) => status === "planning" || status === "running"))}
+          disabled={!online || !isWorking(state)}
           onClick={() => {
             setStopError(null);
             call("stop_all", {}).catch((err: unknown) => setStopError(`Not stopped. ${errorText(err)}`));
