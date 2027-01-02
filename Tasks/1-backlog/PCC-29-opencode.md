@@ -2,6 +2,9 @@
 
 - **Project / priority:** PCC, P5 · **Tier:** T3 · **Owner:** agent · **Cost:** $0 with free models
 
+## When
+After everything in `Tasks/_plans/PCC-desktop-before-merge.md` is merged.
+
 ## Goal
 Claude manages, OpenCode agents write code, and a new Claude sub-agent reviews each finished task and sends problems back.
 
