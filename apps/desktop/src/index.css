@@ -4,6 +4,31 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Deep navy with a clear blue, for this app only. The portal keeps its own palette. */
+@layer base {
+  .dark {
+    --background: 0.145 0.028 262;
+    --card: 0.19 0.04 262;
+    --popover: 0.2 0.04 262;
+    --sidebar: 0.165 0.032 262;
+    --sidebar-accent: 0.27 0.07 260;
+    --primary: 0.62 0.2 260;
+    --primary-foreground: 0.99 0.005 260;
+    --ring: 0.68 0.17 255;
+    --secondary: 0.25 0.045 262;
+    --muted: 0.225 0.036 262;
+    --muted-foreground: 0.72 0.025 258;
+    --accent: 0.28 0.06 260;
+    --border: 0.3 0.045 260;
+    --input: 0.34 0.05 260;
+    --chart-1: 0.66 0.19 257;
+    --chart-2: 0.72 0.16 160;
+    --chart-3: 0.65 0.22 295;
+    --chart-4: 0.77 0.15 70;
+    --chart-5: 0.74 0.13 215;
+  }
+}
+
 @layer base {
   * {
     @apply border-border;
@@ -42,4 +67,20 @@
   border-radius: calc(var(--radius) - 2px);
   background: oklch(var(--muted));
   padding: 0.75em;
+}
+
+/* Where the team is drawn. */
+.canvas {
+  background-image: radial-gradient(oklch(var(--border) / 0.7) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+@keyframes flow {
+  to {
+    stroke-dashoffset: -16;
+  }
+}
+/* Work on its way to an agent. */
+.flowing {
+  stroke-dasharray: 8 8;
+  animation: flow 0.9s linear infinite;
 }

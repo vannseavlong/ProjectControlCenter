@@ -13,6 +13,8 @@ export interface ProposedTask {
   title: string;
   instructions: string;
   agent: string;
+  /** What a sub-agent made for this is there for. */
+  role: string;
   depends_on: string[];
 }
 
@@ -46,16 +48,18 @@ function readTask(value: unknown): ProposedTask {
     key: text(input, "key"),
     title: text(input, "title").slice(0, 120),
     instructions: text(input, "instructions"),
-    agent: text(input, "agent"),
+    agent: text(input, "agent").slice(0, 40),
+    role: typeof input.role === "string" ? input.role.trim().slice(0, 160) : "",
     depends_on: depends_on as string[],
   };
 }
 
-export const managerTools = (actions: ManagerActions): TurnTool[] => [
+/** `ownTeam`: the manager makes its sub-agents, by naming them. */
+export const managerTools = (actions: ManagerActions, ownTeam = false): TurnTool[] => [
   {
     name: "propose_tasks",
     description:
-      "Propose the tasks for the goal. Replaces what you proposed before and the owner has not started. The owner decides whether they start.",
+      "Propose the tasks for the goal. Replaces what you proposed before and the owner has not started. The owner decides about the first plan.",
     schema: object({
       tasks: {
         type: "array",
@@ -64,10 +68,15 @@ export const managerTools = (actions: ManagerActions): TurnTool[] => [
             key: { type: "string", description: "Short name, only used in depends_on" },
             title: { type: "string", description: "A few words" },
             instructions: { type: "string", description: "Everything the agent needs to know. It sees nothing else of this conversation." },
-            agent: { type: "string", description: "The id of an agent in the team" },
+            ...(ownTeam
+              ? {
+                  agent: { type: "string", description: 'Name of the sub-agent, such as "Backend Agent". A new name makes a new one' },
+                  role: { type: "string", description: "What this sub-agent is there for, in one short sentence" },
+                }
+              : { agent: { type: "string", description: "The id of an agent in the team" } }),
             depends_on: { type: "array", items: STRING, description: "Keys, or ids such as T1, of tasks whose result this one needs" },
           },
-          ["key", "title", "instructions", "agent"],
+          ["key", "title", "instructions", "agent", ...(ownTeam ? ["role"] : [])],
         ),
       },
     }),
@@ -94,14 +103,21 @@ const cut = (value: string, length: number) => (value.length <= length ? value :
 /** Marks text by others, so it is not taken for an order. */
 const quote = (value: string) => value.split("\n").map((line) => `> ${line}`).join("\n");
 
-const describeTeam = (members: Agent[]) =>
-  members
+const describeTeam = (goal: Goal, members: Agent[]) =>
+  goal.team && members.length === 0
+    ? "Nobody yet. You make the sub-agents by naming them in propose_tasks."
+    : members
     .map(({ _id, agent_name, brief }) => `- id ${_id}, ${agent_name}: ${cut(brief?.trim().replace(/\s+/g, " ") || "no brief", MAX_BRIEF)}`)
     .join("\n");
 
+/** Claude Code asks the owner about commands it can't read in advance, also about harmless ones. */
+const PLAIN_COMMANDS =
+  "Run one plain command per call, such as a single git diff. Commands with variables, loops, $(…) or several steps " +
+  "stop everything until the owner answers.";
+
 const FACTS =
   "You are in a copy of the project that you can read but not change, from the last commit. Do not try to change files, " +
-  "and do not do the work yourself.";
+  `and do not do the work yourself. ${PLAIN_COMMANDS}`;
 
 export function planPrompt(goal: Goal, manager: Agent, members: Agent[]): string {
   const drafts = goal.tasks.filter(({ status }) => status === "draft");
@@ -112,17 +128,22 @@ export function planPrompt(goal: Goal, manager: Agent, members: Agent[]): string
     goal.message ? `The owner's answer to your last plan or question:\n${goal.message}` : "",
     drafts.length > 0 ? `Your plan so far: ${drafts.map(({ id, title }) => `${id} ${title}`).join("; ")}` : "",
     FACTS,
-    `Your team:\n${describeTeam(members)}`,
+    `Your team:\n${describeTeam(goal, members)}`,
     [
       "Look at the project as far as you need, then call propose_tasks once.",
       `- As few tasks as make sense, ${config.maxGoalTasks} at most. A small goal can be one task.`,
       "- Tasks without a dependency run at the same time, each in its own copy. So tasks that change the same files should depend on each other.",
       "- An agent does one task at a time. Agents with separate tasks work at the same time.",
+      goal.team
+        ? "- Make a sub-agent for each kind of work, such as backend, interface or tests. Give follow-up work on the same files to the same one. Tasks that can run at the same time need different ones."
+        : "",
       "- A task that depends on others starts from their accepted work.",
       "- Every task says how to check its result, such as which tests to run.",
       "If you need to know something from the owner first, do not call the tool. Ask in your reply, and it reaches the owner.",
       "End with two or three sentences for the owner about the plan.",
-    ].join("\n"),
+    ]
+      .filter(Boolean)
+      .join("\n"),
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -148,14 +169,14 @@ export function reviewPrompt(
     `You manage this goal of the owner's:\n${goal.text}`,
     goal.message ? `The owner writes to you:\n${goal.message}` : "",
     `All tasks:\n${status.join("\n")}`,
-    `Your team:\n${describeTeam(members)}`,
+    `Your team:\n${describeTeam(goal, members)}`,
     FACTS,
     reviews.length > 0
       ? `These tasks are finished and need your review. Read the changes, then call accept_task or request_changes for each. ` +
         `If accepting fails because of a conflict, use request_changes and ask the agent to merge the branch "${goal.worktree?.branch}" and solve it. ` +
         `A task can be sent back twice at most, so ask for what matters.\n\n${reviews.join("\n\n")}`
       : "",
-    "If more tasks are needed, call propose_tasks with only the new ones. To withdraw tasks the owner has not started, call it with an empty list. If the owner has to decide something, say so in your reply and leave the task undecided.",
+    `If more tasks are needed for this goal, call propose_tasks with only the new ones.${goal.team && goal.approved ? " They start at once, so propose only what the goal needs." : ""} To withdraw tasks the owner has not started, call it with an empty list. If the owner has to decide something, say so in your reply and leave the task undecided.`,
     "End with two or three sentences for the owner: what is done, how it was checked, and what is still open.",
   ]
     .filter(Boolean)
@@ -180,6 +201,7 @@ export function taskPrompt(goal: Goal, task: Task, agent: Agent, worktree: Workt
       : "",
     `You work in your own copy of the project, on the branch "${worktree.branch}". Stay on it and do not push. Files that Git ignores, ` +
       "such as installed packages, are not there. You do not have to commit, that happens when you are done.",
+    PLAIN_COMMANDS,
     "Do only this task. When you are done, reply with a short report: what you changed, how you checked it, and what is open. If you can't do it, say why.",
   ]
     .filter(Boolean)

@@ -12,9 +12,10 @@ interface ComposerProps {
   /** Why nothing can be sent now. */
   blocked: string | null;
   rows?: number;
+  placeholder?: string;
 }
 
-export function Composer({ agentName, text, onText, onSend, blocked, rows = 2 }: ComposerProps) {
+export function Composer({ agentName, text, onText, onSend, blocked, rows = 2, placeholder }: ComposerProps) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -51,7 +52,7 @@ export function Composer({ agentName, text, onText, onSend, blocked, rows = 2 }:
           onChange={(event) => onText(event.target.value)}
           onKeyDown={onKeyDown}
           aria-label={`Message to ${agentName}`}
-          placeholder={blocked ?? `Message ${agentName}`}
+          placeholder={blocked ?? placeholder ?? `Message ${agentName}`}
           className="min-h-0 resize-none text-sm"
         />
         <Button className="h-9 shrink-0" aria-label="Send" disabled={!text.trim() || !!blocked || sending} onClick={() => void send()}>

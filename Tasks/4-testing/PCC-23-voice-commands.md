@@ -3,6 +3,8 @@
 - **Project / priority:** PCC, P6 · **Tier:** T2 (microphone, new native dependencies) · **Owner:** agent · **Cost:** $0
 - **Plan:** phase 6 of `Tasks/_plans/PCC-multi-agent-desktop-audit.md`. The owner chose English only and no Gemini for now
 
+- **2027-01-02:** the owner does not want voice in the desktop app. PCC-28 removed the command bar and speech there. The website keeps its voice console
+
 ## Problem
 Every action needed the mouse, and the voice console on the website talks to one agent only, through the slow sheet.
 

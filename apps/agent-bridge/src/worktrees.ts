@@ -7,22 +7,28 @@ import { git, gitChange, gitSays, type Repo } from "./git";
 export const copyOf = (worktree: Worktree): Repo => ({ dir: worktree.path, gitDir: worktree.git_dir });
 
 /** Makes a copy of `folder` below `root`, on a new branch from the last commit. `kind` starts the branch's name. */
-export async function createWorktree(
-  agent: { id: string; name: string; folder: string },
-  root: string,
-  kind = "agent",
-): Promise<Worktree> {
-  const source: Repo = { dir: agent.folder };
-  if (!existsSync(agent.folder)) throw new Error(`${agent.folder} does not exist.`);
+/** The branch that work on this folder goes back to. Throws, in words for the owner, when no copy can be made of it. */
+export async function checkSource(folder: string): Promise<string> {
+  const source: Repo = { dir: folder };
+  if (!existsSync(folder)) throw new Error(`${folder} does not exist.`);
   if (!(await gitSays(source, ["rev-parse", "--is-inside-work-tree"]))) {
-    throw new Error(`${agent.folder} is not in a Git repository, so there is nothing to make a copy of.`);
+    throw new Error(`${folder} is not in a Git repository, so there is nothing to make a copy of.`);
   }
   if (!(await gitSays(source, ["rev-parse", "--verify", "--quiet", "HEAD"]))) {
     throw new Error("The repository has no commit yet.");
   }
   const base = (await git(source, ["branch", "--show-current"])).trim();
   if (!base) throw new Error("No branch is checked out in the project folder, so the work could not go back to one.");
+  return base;
+}
 
+export async function createWorktree(
+  agent: { id: string; name: string; folder: string },
+  root: string,
+  kind = "agent",
+): Promise<Worktree> {
+  const source: Repo = { dir: agent.folder };
+  const base = await checkSource(agent.folder);
   const top = withoutNewline(await git(source, ["rev-parse", "--show-toplevel"]));
   const project = `${basename(top)}-${createHash("sha256").update(top).digest("hex").slice(0, 8)}`;
   const { branch, path } = await freeName(source, kind, slug(agent.name, kind), join(root, project));

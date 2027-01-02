@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { LocalDb } from "@pcc/local-db";
-import type { Changes, EndedStatus, Goal, Run, Task, TextView, Worktree } from "@pcc/protocol";
+import type { Changes, EndedStatus, Goal, Run, Task, TeamMember, TextView, Worktree } from "@pcc/protocol";
 import type { Agent } from "@pcc/types";
 import { listChanges, showDiff } from "./changes";
 import { config } from "./config";
@@ -11,6 +11,9 @@ import { logger } from "./logger";
 import type { TurnTool } from "./provider";
 import { baseOf, commitAll, createWorktree, isDirty, mergeBack, parentsOf, ref, removeWorktree, repositoryOf, sharedGitDir, tipOf, topOf } from "./worktrees";
 
+/** Ids of a goal's own manager and sub-agents start with this. They exist on this computer only, for that goal. */
+export const TEAM_PREFIX = "goal:";
+const MANAGER = "Project Manager";
 /** How often a manager can send one task back before the owner has to look. */
 const MAX_ROUNDS = 2;
 const MAX_LOG = 300;
@@ -100,21 +103,28 @@ export class Goals {
     return this.host.db.listGoals();
   }
 
+  /** A goal for a project folder, with a manager of its own that makes its sub-agents. */
+  createWithTeam(folder: string, text: string): Promise<Goal> {
+    const id = randomUUID();
+    return this.open({ id, text, folder, manager_id: `${TEAM_PREFIX}${id}:manager`, manager_name: MANAGER, team: [] });
+  }
+
   async create(managerId: string, text: string): Promise<Goal> {
     const manager = (await this.host.team()).find(({ _id }) => _id === managerId);
     if (!manager) throw new Error("This agent is not on this computer.");
     if (manager.status !== "active") throw new Error(`${manager.agent_name} is ${manager.status}, so it takes no work.`);
     const folder = manager.local_project_path ?? "";
     if (!isAbsolute(folder)) throw new Error(`${manager.agent_name} has no full path to a project folder.`);
-    const id = randomUUID();
+    return this.open({ id: randomUUID(), text, folder, manager_id: managerId, manager_name: manager.agent_name });
+  }
+
+  private async open(given: Pick<Goal, "id" | "text" | "manager_id" | "manager_name" | "team"> & { folder: string }): Promise<Goal> {
+    const { id, text, folder } = given;
     const title = text.split("\n")[0]!.slice(0, 40);
     const worktree = await this.track(createWorktree({ id, name: title, folder }, this.copies, "goal"));
     const tip = await this.track(tipOf(worktree));
     const goal: Goal = {
-      id,
-      text,
-      manager_id: managerId,
-      manager_name: manager.agent_name,
+      ...given,
       status: "planning",
       plan: randomUUID(),
       approved: false,
@@ -126,7 +136,7 @@ export class Goals {
       session_id: null,
       worktree,
       tasks: [],
-      log: [{ at: new Date().toISOString(), text: `You gave this goal to ${manager.agent_name}.` }],
+      log: [{ at: new Date().toISOString(), text: `You gave this goal to ${given.manager_name}.` }],
       created_at: new Date().toISOString(),
       ended_at: null,
     };
@@ -310,11 +320,13 @@ export class Goals {
       const canStart =
         (this.needsManager(goal) && this.host.isFree(goal.manager_id)) || this.startable(goal).some(({ agent_id }) => this.host.isFree(agent_id));
       if (!canStart || !this.host.hasRoom()) continue;
-      team ??= await this.host.team();
+      if (!goal.team) team ??= await this.host.team();
       if (this.host.closing) return;
       // Read again: the owner may have stopped it during the read of the sheet.
-      if (this.needsManager(this.read(id))) this.startManager(id, team);
-      for (const task of this.startable(this.read(id))) this.startTask(id, task.id, team);
+      const now = this.read(id);
+      const people = now.team ? ownTeam(now) : (team ?? []);
+      if (this.needsManager(now)) this.startManager(id, people);
+      for (const task of this.startable(this.read(id))) this.startTask(id, task.id, people);
     }
   }
 
@@ -390,7 +402,7 @@ export class Goals {
           propose: (tasks) => this.propose(goalId, tasks, members),
           accept: (taskId) => this.take(goalId, taskId, `${goal.manager_name} accepted`, true),
           sendBack: (taskId, what) => this.sendBack(goalId, taskId, what),
-        }),
+        }, !!goal.team),
       });
       this.afterManager(goalId, end, goal.message, reviewing);
     });
@@ -419,11 +431,20 @@ export class Goals {
     const goal = this.change(goalId, (goal) => {
       mustBeOpen(goal);
       const kept = goal.tasks.filter(({ status }) => status !== "draft");
-      goal.tasks = [...kept, ...checkPlan(kept, proposed, members)];
+      const team = goal.team && withNewMembers(goal, proposed);
+      const added = checkPlan(kept, proposed, team ? team.map((member) => asAgent(goal, member)) : members);
+      goal.tasks = [...kept, ...added];
+      if (team) goal.team = team.filter(({ id }) => goal.tasks.some((task) => task.agent_id === id));
+      // The owner agreed to the goal's first plan. What the manager finds missing later belongs to the same goal.
+      if (goal.team && goal.approved) for (const task of added) task.status = "ready";
       goal.plan = randomUUID();
       note(goal, `${goal.manager_name} proposed ${proposed.length} task${proposed.length === 1 ? "" : "s"}.`);
     });
     const drafts = goal.tasks.filter(({ status }) => status === "draft");
+    if (drafts.length === 0 && proposed.length > 0) {
+      this.host.wake();
+      return "Saved. These tasks start as soon as they can.";
+    }
     if (drafts.length === 0) return "Withdrawn. The owner sees no proposed tasks any more.";
     return `Saved as ${drafts.map(({ id, title }) => `${id} (${title})`).join(", ")}. The owner decides whether they start.`;
   }
@@ -610,6 +631,7 @@ export class Goals {
 
   /** Active agents of this computer that work in the goal's repository. */
   private async members(goal: Goal, team?: Agent[]): Promise<Agent[]> {
+    if (goal.team) return ownTeam(goal).filter(({ _id }) => _id !== goal.manager_id);
     const source = goal.worktree?.source;
     if (!source) return [];
     const agents = (team ?? (await this.host.team())).filter(({ status }) => status === "active");
@@ -711,6 +733,33 @@ export class Goals {
     this.host.wake();
     return goal;
   }
+}
+
+/** Someone of a goal's own team, as the rest of the runtime knows agents. Never with full access. */
+const asAgent = (goal: Goal, { id, name, role }: TeamMember): Agent => ({
+  _id: id,
+  _created_at: goal.created_at,
+  _updated_at: goal.created_at,
+  agent_name: name,
+  assigned_project_id: "",
+  local_project_path: goal.folder ?? "",
+  brief: role,
+  status: "active",
+});
+
+/** The goal's own manager and sub-agents. */
+const ownTeam = (goal: Goal): Agent[] =>
+  [{ id: goal.manager_id, name: goal.manager_name, role: "" }, ...(goal.team ?? [])].map((member) => asAgent(goal, member));
+
+/** The team, with a new sub-agent for every name it does not have. */
+function withNewMembers(goal: Goal, proposed: ProposedTask[]): TeamMember[] {
+  const team = [...(goal.team ?? [])];
+  for (const task of proposed) {
+    const known = team.find(({ id, name }) => id === task.agent || name.toLowerCase() === task.agent.toLowerCase());
+    if (!known) team.push({ id: `${TEAM_PREFIX}${goal.id}:${randomUUID().slice(0, 8)}`, name: task.agent, role: task.role });
+    task.agent = known?.id ?? team.at(-1)!.id;
+  }
+  return team;
 }
 
 /** Turns a plan into tasks, or throws what is wrong with it. */

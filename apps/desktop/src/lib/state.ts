@@ -1,4 +1,4 @@
-import type { AccountInfo, AccountLimit, AgentInfo, Approval, Goal, Run, RunEventRecord, RuntimeStatus, Task, Worktree } from "@pcc/protocol";
+import type { AccountInfo, AccountLimit, AgentInfo, Approval, Goal, ProjectFolder, Run, RunEventRecord, RuntimeStatus, Task, Worktree } from "@pcc/protocol";
 
 /** Everything the window shows. Changed only through `reduce`. */
 export interface State {
@@ -11,6 +11,8 @@ export interface State {
   /** Known runs by id. */
   runs: Record<string, Run>;
   approvals: Record<string, Approval>;
+  /** Folders that goals can be given to, by name. Null until read. */
+  projects: ProjectFolder[] | null;
   /** Newest first. */
   goals: Goal[];
   /** False until they were read over this connection: an empty list then means nothing. */
@@ -32,6 +34,7 @@ export const initialState: State = {
   agentsError: null,
   runs: {},
   approvals: {},
+  projects: null,
   goals: [],
   goalsRead: false,
   accounts: [],
@@ -45,6 +48,7 @@ export type Action =
   | { type: "agents"; agents: AgentInfo[] }
   | { type: "agents_failed"; error: string }
   | { type: "worktree"; agentId: string; worktree: Worktree | null }
+  | { type: "projects"; projects: ProjectFolder[] }
   | { type: "goals"; goals: Goal[] }
   | { type: "goal"; goal: Goal }
   | { type: "accounts"; accounts: AccountInfo[] }
@@ -114,6 +118,8 @@ export function reduce(state: State, action: Action): State {
         ...state,
         agents: state.agents?.map((agent) => (agent.id === action.agentId ? { ...agent, worktree: action.worktree } : agent)) ?? null,
       };
+    case "projects":
+      return { ...state, projects: action.projects };
     case "goals":
       return { ...state, goals: action.goals, goalsRead: true };
     case "goal": {
@@ -175,6 +181,7 @@ export function runsOf(state: State, agentId: string): Run[] {
 export function knownAgents(state: State): AgentInfo[] {
   const agents = new Map((state.agents ?? []).map((agent) => [agent.id, agent]));
   for (const run of Object.values(state.runs)) {
+    if (run.agent_id.startsWith("goal:")) continue; // Of a goal's own team, shown there.
     if (agents.has(run.agent_id) || (state.agents && isOver(run))) continue;
     agents.set(run.agent_id, {
       id: run.agent_id,

@@ -1,7 +1,7 @@
 # Desktop app
 
-The command center on your own computer: agents by project, live conversations, approvals, own
-copies of a project for each agent, their changes, files and a terminal, menu bar and notifications.
+Give a project a goal, and a project manager builds a team of agents that work on it in parallel. You see the team as a
+tree, with live conversations, approvals, changes, accounts, menu bar and notifications.
 It is a [Tauri](https://tauri.app) window around the agent runtime ([apps/agent-bridge](../agent-bridge/README.md)).
 Agents run in the runtime, never in here, so closing or quitting the app does not stop them.
 
@@ -53,9 +53,9 @@ Built on the computer it runs on, the app opens without a warning. It contains N
    On a Mac without the project folder, copy `~/.pcc/bridge.env` from a Mac where the app works, for example with AirDrop.
    Take `AGENT_BRIDGE_DEVICE_NAME` out if it is set, each computer needs its own name.
 2. Stop a bridge that runs in a terminal or through `launchd`. Only one can run, and one that is older than the app is
-   refused, the app then asks you to stop it. A `launchd` job starts its bridge again after "Stop runtime", so use either that or the app.
-3. The app starts the runtime by itself when it opens. It goes on after the app quits, until "Stop runtime" or a restart of the computer.
-   After "Stop runtime", press **Start**.
+   refused, the app then asks you to stop it. A `launchd` job starts its bridge again after "Stop the runtime", so use either that or the app.
+3. The app starts the runtime by itself when it opens. It goes on after the app quits, until "Stop the runtime" or a restart of the computer.
+   After "Stop the runtime", press **Start**.
    Its log is `~/.pcc/logs/bridge.log`.
 
 ### When the Google sign-in has expired
@@ -67,16 +67,20 @@ still in "Testing", where Google ends sign-ins after seven days.
 
 ## Goals
 
-**New goal** hands a larger piece of work to one agent as its manager.
+Add a project folder with **+**, then write what you want done. The folder has to be a Git repository with at least one commit.
 
-1. The manager reads the project in a copy it can't change, and proposes tasks. Nothing starts before you press **Start**.
-   To change the plan, write to the manager below it. Tasks it proposes later need your yes too, or you leave them out.
-2. Agents with the same project on this computer do the tasks, each in its own copy. Tasks that don't wait for each
+1. A project manager reads the project in a copy it can't change. It makes the sub-agents it needs, and proposes their tasks.
+   Nothing starts before you press **Start the team**. Click an agent to read exactly what it will be told. To change the plan, write to the
+   manager. After your yes the manager can add tasks and agents without asking again, up to 12 tasks.
+2. The sub-agents do the tasks, each in its own copy. Tasks that don't wait for each
    other run at the same time. A task that waits for another starts once the manager accepted that one.
-3. The manager reviews each task. It accepts it, or sends it back at most twice. Then you decide,
-   with that task's own changes in view.
+3. The manager reviews each task. It accepts it, or sends it back at most twice. Then you decide, in the
+   agent's **Tasks**, with its **Changes** next to it.
 4. Accepted work comes together on the goal's own branch, `goal/…`. **Merge** puts it into your branch, once, at the end.
    Nothing is pushed.
+
+The tree shows who waits for whom: a moving line means work in progress. An agent's **Account** can be changed while it does not
+work, and the new account is told what happened so far. Sub-agents exist for their goal only and are not in the portal.
 
 In a goal, agents always work in the sandbox, also those with full access. A new copy has no ignored files such as
 `node_modules` or `.env`, so expect a question when a task has to install something. The manager can't start more managers.
@@ -92,7 +96,7 @@ runs again by itself: the goal is paused and says what was interrupted.
 - **Add** makes an empty place in `~/.pcc/accounts`, and shows the command that signs you in there, in a terminal. The app never
   sees a password. Accounts and which agent uses which stay on this computer.
 - A new account has none of your own Claude or Codex settings: allowed commands, personal instructions, MCP servers.
-- Choose an agent's account at the top of its conversation, while it does not work. A conversation can't move to another
+- For a single agent, choose the account at the top of its conversation, while it does not work. A conversation can't move to another
   account. The app shows what the new one will be told: messages, answers, the last steps and changed files. You can edit it. It goes to that vendor
   with your next message.
 - At a usage limit the agent stops and later messages wait, until the limit is over, you change the account, or you press **Try again now**.
@@ -101,29 +105,9 @@ runs again by itself: the goal is paused and says what was interrupted.
   sub-agents are not counted.
 - **Remove** signs out. The folder with its conversations stays until you delete it.
 
-## Commands by voice or text
+## Single agents
 
-The bar at the top takes commands in English. **⌘K** to type, **⇧⌘K** or the microphone to speak. A pause of 2.5
-seconds ends it, **Esc** cancels.
-
-| Say | What happens |
-|---|---|
-| “What is running?”, “What needs me?”, “How is Ada doing?” | An answer |
-| “Tell Ada to fix the tests”, “Ada, look at the footer” | Shows the message, sends it after your yes |
-| “Pause the goal”, “Resume goal checkout” | Shows which goal, does it after your yes |
-| “Stop Ada”, “Stop everything” | Shows what ends. Needs a click |
-| “Open Ada”, “Open accounts”, “New goal: add a dark mode” | Opens it. A new goal is only filled in |
-
-- Anything else goes to the agent on screen as a message, also after your yes. The words are matched by fixed rules, no model is
-  asked, so commands cost nothing.
-- Questions from agents are never answered here, because you have to read them.
-- macOS turns speech into text on this Mac. No sound is sent anywhere. It needs a yes for the microphone and for speech
-  recognition the first time, and **Dictation** for English (US) in System Settings, Keyboard, if its download is missing.
-- macOS ties that permission to the exact build, so expect the question again after each rebuild. If the microphone stays
-  silent, remove the app from the lists in Privacy & Security, and allow it again.
-- Answers to spoken commands are read aloud, also when the agent is done. The speaker button turns that off.
-
-## Several agents in one project
+Agents from the portal are listed under **Single agents** and take messages one by one.
 
 Two agents never work in the same folder at once. To let them, open an agent, choose **Changes** and **Give it its own
 copy**: a Git worktree in `~/.pcc/worktrees`, on a branch such as `agent/ada`.
@@ -147,19 +131,18 @@ copy**: a Git worktree in `~/.pcc/worktrees`, on a branch such as `agent/ada`.
 The app asks GitHub for a new version when it starts and every four hours. It then sends a notification and shows **Update and restart**
 at the top of the window. That downloads the version, puts it in place and starts it, with its runtime. It waits while agents work.
 To look at once, choose **Check for updates…** in the menu bar. Versions up to 0.2.0 can't do this: replace those by hand once.
-After an update macOS can ask for the microphone again.
 
 By hand: quit it, replace it in Applications and open it. A runtime started by the older version still runs: the app offers to
 stop it, then start the new one. The new version changes the local database, and older versions refuse to open it
-afterwards. A copy from before is `~/.pcc/backups/before-version-4.db`.
+afterwards. A copy from before is `~/.pcc/backups/before-version-5.db`.
 
 ## Good to know
 
 - Messages sent here go straight to the runtime and are not in the Google Sheet, so the portal shows the agent as
   working but not the message or the answer.
 - A message to a busy agent, or to one whose folder is in use, waits. It can be taken back until it starts.
-- Agents and projects are edited in the portal ("Manage agents"). Changes show up within two minutes, or at once with
-  the refresh button.
+- Single agents are edited in the portal. The **⋯** menu opens it, and its address can be corrected there. Changes show up
+  within two minutes, or at once with **Read single agents again**.
 - The usage limit is shown only after an agent worked, because the vendors report it only then.
 
 ## Development
@@ -176,6 +159,7 @@ cd apps/desktop/src-tauri && cargo test
 |---|---|
 | `src/lib/runtime.ts` | Speaks the protocol (`packages/protocol`) and reconnects |
 | `src/lib/state.ts` | Everything on screen, as one pure reducer |
+| `src/lib/team.ts`, `src/components/AgentTree.tsx` | A goal's team, and how it is drawn |
 | `src-tauri/src/connection.rs` | Passes lines between the window and the runtime's socket |
 | `src-tauri/src/update.rs` | Finds and installs new versions. `scripts/make-update.mjs` makes them |
 | `src-tauri/src/watcher.rs` | Menu bar and notifications, on a connection of its own |

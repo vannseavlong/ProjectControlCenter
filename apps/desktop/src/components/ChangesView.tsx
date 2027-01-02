@@ -21,12 +21,14 @@ interface ChangesViewProps {
   list: () => Promise<Changes>;
   diff: (path: string) => Promise<TextView>;
   online: boolean;
+  /** Files above the change, for a narrow place. */
+  stacked?: boolean;
   /** Goes above the files. */
   children?: (changes: Changes | null, reload: () => Promise<void>) => ReactNode;
 }
 
 /** Changed files and what changed in the chosen one, kept up to date while on screen. */
-export function ChangesView({ list, diff, online, children }: ChangesViewProps) {
+export function ChangesView({ list, diff, online, stacked = false, children }: ChangesViewProps) {
   const [changes, setChanges] = useState<Changes | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -74,8 +76,8 @@ export function ChangesView({ list, diff, online, children }: ChangesViewProps) 
         </p>
       ) : null}
       {changes && changes.files.length > 0 ? (
-        <div className="grid min-h-0 flex-1 grid-cols-[17rem_minmax(0,1fr)]">
-          <ul aria-label="Changed files" className="overflow-y-auto border-r border-border py-2">
+        <div className={cn("grid min-h-0 flex-1", stacked ? "grid-rows-[minmax(6rem,2fr)_3fr]" : "grid-cols-[17rem_minmax(0,1fr)]")}>
+          <ul aria-label="Changed files" className={cn("overflow-y-auto border-border py-2", stacked ? "border-b" : "border-r")}>
             {changes.files.map((file) => (
               <li key={file.path}>
                 <button

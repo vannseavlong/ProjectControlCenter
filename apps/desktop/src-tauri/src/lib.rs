@@ -7,7 +7,6 @@ compile_error!("The Windows version still needs a connection through a named pip
 mod connection;
 mod launcher;
 mod paths;
-mod speech;
 mod terminal;
 mod update;
 mod watcher;
@@ -16,6 +15,7 @@ use std::process::Command;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{include_image, App, AppHandle, Manager, RunEvent, WindowEvent};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
 use watcher::{Counts, Notice};
 
@@ -28,6 +28,15 @@ async fn open_url(url: String) -> Result<(), String> {
     let url = tauri::Url::parse(&url).map_err(|err| err.to_string())?; // Passed on as parsed, not as written.
     let status = Command::new("/usr/bin/open").arg(url.as_str()).status().map_err(|err| err.to_string())?;
     if status.success() { Ok(()) } else { Err("The browser could not be opened.".into()) }
+}
+
+/// Asks the owner for a project folder. None when they cancel.
+#[tauri::command]
+async fn choose_folder(app: AppHandle) -> Result<Option<String>, String> {
+    let picked = tauri::async_runtime::spawn_blocking(move || app.dialog().file().set_title("Choose a project folder").blocking_pick_folder())
+        .await
+        .map_err(|err| err.to_string())?;
+    picked.map(|folder| folder.into_path().map(|path| path.display().to_string()).map_err(|err| err.to_string())).transpose()
 }
 
 fn is_web_page(url: &str) -> bool {
@@ -116,6 +125,7 @@ fn set_up_tray(app: &App) -> tauri::Result<()> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show_window(app)))
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(update::Updates::default())
@@ -134,9 +144,7 @@ pub fn run() {
             terminal::terminal_shown,
             terminal::terminal_resize,
             terminal::terminal_close,
-            speech::speech_start,
-            speech::speech_stop,
-            speech::speech_cancel,
+            choose_folder,
             update::update_found,
             update::update_install,
             update::update_restart,
@@ -148,7 +156,6 @@ pub fn run() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
-                speech::cancel(window.app_handle()); // Nobody sees any more that it listens.
             }
         })
         .build(tauri::generate_context!())

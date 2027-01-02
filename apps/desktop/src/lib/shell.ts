@@ -1,6 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
+/** Where the address of the portal is kept. */
+export const PORTAL_KEY = "pcc.portal";
+
 /** What the Rust side offers. See src-tauri/src. */
 export interface RuntimeInfo {
   has_env_file: boolean;
@@ -30,17 +33,8 @@ export interface Shell {
     onProgress(handler: (percent: number) => void): Promise<UnlistenFn>;
     restart(): Promise<void>;
   };
-  /** macOS turns speech into text, on this computer only. */
-  speech: {
-    /** Turns the microphone on. `session` is higher than any before, also before the window was reloaded. Its events carry it. */
-    start(session: number, names: string[]): Promise<void>;
-    stop(session: number): Promise<void>;
-    /** Also holds when it arrives before the start. */
-    cancel(session: number): Promise<void>;
-    /** Everything that was said so far, each time. */
-    onText(handler: (session: number, text: string) => void): Promise<UnlistenFn>;
-    onEnded(handler: (session: number, text: string, error: string | null) => void): Promise<UnlistenFn>;
-  };
+  /** Asks for a folder. Null when the owner cancels. */
+  chooseFolder(): Promise<string | null>;
   /** The owner's own shell. Output comes as base64, because a character can be cut in two. */
   terminal: {
     open(id: string, folder: string, rows: number, cols: number): Promise<void>;
@@ -72,14 +66,7 @@ export const shell: Shell = {
     onProgress: (handler) => listen<number>("update-progress", ({ payload }) => handler(payload)),
     restart: () => invoke("update_restart"),
   },
-  speech: {
-    start: (session, names) => invoke("speech_start", { session, names }),
-    stop: (session) => invoke("speech_stop", { session }),
-    cancel: (session) => invoke("speech_cancel", { session }),
-    onText: (handler) => listen<{ session: number; text: string }>("speech-text", ({ payload }) => handler(payload.session, payload.text)),
-    onEnded: (handler) =>
-      listen<{ session: number; text: string; error: string | null }>("speech-ended", ({ payload }) => handler(payload.session, payload.text, payload.error)),
-  },
+  chooseFolder: () => invoke("choose_folder"),
   terminal: {
     open: (id, folder, rows, cols) => invoke("terminal_open", { id, folder, rows, cols }),
     write: (id, data) => invoke("terminal_write", { id, data }),

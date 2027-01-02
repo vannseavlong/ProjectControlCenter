@@ -154,7 +154,14 @@ async function main(): Promise<void> {
       "worktrees.commit": ({ agent_id, message }) => running.commitWorktree(agent_id, message),
       "worktrees.merge": ({ agent_id, base }) => running.mergeWorktree(agent_id, base),
       "goals.list": () => running.goals.list(),
-      "goals.create": ({ manager_id, text }) => running.goals.create(manager_id, text),
+      "projects.list": () => db.listProjects(),
+      "projects.add": ({ folder }) => running.addProject(folder),
+      "projects.remove": ({ project_id }) => {
+        db.deleteProject(project_id);
+        return true;
+      },
+      "goals.create": (params) => running.createGoal(params),
+      "goals.use_account": ({ goal_id, agent_id, account_id }) => running.useAccountInGoal(goal_id, agent_id, account_id),
       "goals.start": ({ goal_id, plan }) => running.goals.start(goal_id, plan),
       "goals.drop": ({ goal_id, plan }) => running.goals.drop(goal_id, plan),
       "goals.message": ({ goal_id, text }) => running.goals.message(goal_id, text),

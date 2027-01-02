@@ -1,13 +1,14 @@
-import { existsSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { existsSync, realpathSync } from "node:fs";
+import { basename, isAbsolute, join } from "node:path";
 import { agentsTable, dropPendingReads, prefetchTabs, projectsTable } from "@pcc/db";
 import type { LocalDb, Outcome } from "@pcc/local-db";
-import type { AccountInfo, AgentEvent, AgentInfo, Approval, Decision, EndedStatus, Goal, Handoff, Run, RunEvent, RunEventRecord, Worktree } from "@pcc/protocol";
+import type { AccountInfo, AgentEvent, AgentInfo, Approval, Decision, EndedStatus, Goal, Handoff, ProjectFolder, Run, RunEvent, RunEventRecord, Worktree } from "@pcc/protocol";
 import type { Agent, Command, RunSignal } from "@pcc/types";
 import { Accounts, type Providers } from "./accounts";
 import { config } from "./config";
 import { foldersOverlap } from "./folders";
-import { Goals, type Job, type JobEnd } from "./goals";
+import { Goals, TEAM_PREFIX, type Job, type JobEnd } from "./goals";
 import { HANDOFF_RUNS, writeHandoff } from "./handoff";
 import { logger } from "./logger";
 import { Outbox } from "./outbox";
@@ -17,7 +18,7 @@ import { rememberProcess } from "./leftover";
 import { claimNextPending, failInterrupted, readSignals } from "./queue";
 import { sheetCall } from "./sheet-call";
 import { NO_USAGE } from "./turn-process";
-import { commitAll, createWorktree, mergeBack, removeWorktree, repositoryOf } from "./worktrees";
+import { checkSource, commitAll, createWorktree, mergeBack, removeWorktree, repositoryOf } from "./worktrees";
 
 const AGENTS_FRESH_MS = 30_000;
 
@@ -212,11 +213,45 @@ export class Runtime {
     return true;
   }
 
+  async addProject(folder: string): Promise<ProjectFolder> {
+    if (!isAbsolute(folder)) throw new Error("This is not a full path to a folder.");
+    await checkSource(folder);
+    const { db } = this.options;
+    const real = realpathSync.native(folder);
+    const known = db.listProjects().find((project) => project.folder === real);
+    if (known) return known;
+    const project = { id: randomUUID(), name: basename(real), folder: real, created_at: new Date().toISOString() };
+    db.createProject(project);
+    return project;
+  }
+
+  /** A goal for a project folder, or for an agent from the portal. */
+  createGoal({ text, project_id, manager_id }: { text: string; project_id?: string; manager_id?: string }): Promise<Goal> {
+    if (manager_id !== undefined) return this.goals.create(manager_id, text);
+    const project = this.options.db.listProjects().find(({ id }) => id === project_id);
+    if (!project) throw new Error("There is no such project.");
+    return this.goals.createWithTeam(project.folder, text);
+  }
+
+  /** From the agent's next turn on. It is then told what it did with the other account, see `jobHandoff`. */
+  useAccountInGoal(goalId: string, agentId: string, accountId: string): true {
+    const goal = this.goals.list().find(({ id }) => id === goalId);
+    if (!goal?.team || ![goal.manager_id, ...goal.team.map(({ id }) => id)].includes(agentId)) throw new Error("This agent is not in the goal's team.");
+    this.accounts.get(accountId);
+    if (this.isAtWork(agentId)) throw new Error("Not while this agent works. Wait until it is done, or stop it.");
+    this.options.db.savePlacement({ agent_id: agentId, account_id: accountId, handoff: "" });
+    this.accounts.changed();
+    this.options.onFree();
+    return true;
+  }
+
   async removeAccount(accountId: string): Promise<{ folder: string }> {
-    const here = await this.agents();
+    const here = (await this.agents()).map(({ id }) => id);
+    const inGoals = () =>
+      this.goals.list().flatMap(({ status, team, manager_id }) => (team && status !== "done" && status !== "cancelled" ? [manager_id, ...team.map(({ id }) => id)] : []));
     return this.accounts.remove(
       accountId,
-      () => here.some(({ id }) => this.accounts.of(id).id === accountId) || this.activeRuns().some(({ account_id }) => account_id === accountId),
+      () => [...here, ...inGoals()].some((id) => this.accounts.of(id).id === accountId) || this.activeRuns().some(({ account_id }) => account_id === accountId),
     );
   }
 
@@ -734,6 +769,7 @@ export class Runtime {
 
   /** Not awaited: showing the status must not delay the work. */
   private show(agentId: string, activity: Activity): void {
+    if (agentId.startsWith(TEAM_PREFIX)) return; // The portal does not know these.
     void this.options.presence.setAgent(agentId, activity);
   }
 

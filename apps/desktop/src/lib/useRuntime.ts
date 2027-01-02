@@ -1,4 +1,4 @@
-import { PROTOCOL_VERSION, type Decision, type RuntimeMethod, type RuntimeMethods } from "@pcc/protocol";
+import { PROTOCOL_VERSION, type Decision, type ProjectFolder, type RuntimeMethod, type RuntimeMethods } from "@pcc/protocol";
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { errorText } from "./format";
 import { RuntimeClient } from "./runtime";
@@ -20,6 +20,8 @@ export interface Runtime {
   stop(runId: string): Promise<boolean>;
   answer(approvalId: string, decision: Decision): Promise<boolean>;
   forget(agentId: string): Promise<boolean>;
+  addProject(folder: string): Promise<ProjectFolder>;
+  removeProject(projectId: string): Promise<void>;
   createWorktree(agentId: string): Promise<void>;
   /** Returns the branches with commits the project folder does not have. */
   removeWorktree(agentId: string): Promise<string[]>;
@@ -63,6 +65,7 @@ export function useRuntime(): Runtime {
           const status = await call("status", {});
           dispatch({ type: "status", status: { ...status, queued: status.queued ?? [] } }); // Older ones have no queue.
           if (!isSupported(status.protocol)) return;
+          dispatch({ type: "projects", projects: await call("projects.list", {}) });
           dispatch({ type: "goals", goals: await call("goals.list", {}) });
           dispatch({ type: "accounts", accounts: await call("accounts.list", {}) });
           await Promise.all([refreshAgents(), ...status.active.map(({ id }) => loadEvents(id))]);
@@ -106,6 +109,15 @@ export function useRuntime(): Runtime {
         const { kept_branches } = await call("worktrees.remove", { agent_id: agentId });
         dispatch({ type: "worktree", agentId, worktree: null });
         return kept_branches;
+      },
+      addProject: async (folder: string) => {
+        const project = await call("projects.add", { folder });
+        dispatch({ type: "projects", projects: await call("projects.list", {}) });
+        return project;
+      },
+      removeProject: async (projectId: string) => {
+        await call("projects.remove", { project_id: projectId });
+        dispatch({ type: "projects", projects: await call("projects.list", {}) });
       },
       forget: (agentId: string) => call("agents.forget", { agent_id: agentId }),
       call,

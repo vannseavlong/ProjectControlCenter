@@ -4,7 +4,7 @@
  */
 
 /** Goes up when a client needs something an older runtime does not have. Runtimes before 2 don't report it. */
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
 
 /** `interrupted`: the runtime itself went away. */
 export type EndedStatus = "done" | "failed" | "stopped" | "interrupted";
@@ -178,12 +178,32 @@ export interface Task {
   tip: string | null;
 }
 
+/** A project folder on this computer that goals can be given to. */
+export interface ProjectFolder {
+  id: string;
+  name: string;
+  folder: string;
+  created_at: string;
+}
+
+/** A sub-agent that the manager made for one goal. Its id starts with `goal:<goal id>:`. */
+export interface TeamMember {
+  id: string;
+  name: string;
+  /** What it is there for, in the manager's words. */
+  role: string;
+}
+
 /** Something the owner wants done, split into tasks by a manager agent. */
 export interface Goal {
   id: string;
   text: string;
   manager_id: string;
   manager_name: string;
+  /** The project folder it was given to. Missing on goals from before protocol 6. */
+  folder?: string;
+  /** Sub-agents made for this goal. Without it, the work goes to agents from the portal. */
+  team?: TeamMember[];
   status: GoalStatus;
   /** Names the proposed tasks. A new proposal has a new one. */
   plan: string;
@@ -304,8 +324,16 @@ export interface RuntimeMethods {
   "worktrees.merge": { params: { agent_id: string; base: string }; result: true };
   /** Newest first. */
   "goals.list": { params: Record<string, never>; result: Goal[] };
-  /** The manager starts to plan as soon as it is free. */
-  "goals.create": { params: { manager_id: string; text: string }; result: Goal };
+  /** By name. */
+  "projects.list": { params: Record<string, never>; result: ProjectFolder[] };
+  /** Refused when a goal could not work there: no Git repository, no commit, or no branch. Returns the known one if it is there already. */
+  "projects.add": { params: { folder: string }; result: ProjectFolder };
+  /** Only forgets it. The folder and its goals stay. */
+  "projects.remove": { params: { project_id: string }; result: true };
+  /** With a project, the goal gets a manager of its own, which makes its sub-agents. With `manager_id`, an agent from the portal manages. */
+  "goals.create": { params: { text: string; project_id?: string; manager_id?: string }; result: Goal };
+  /** For the manager or a sub-agent of a goal with a team of its own, not while it works. What it did so far is passed on. */
+  "goals.use_account": { params: { goal_id: string; agent_id: string; account_id: string }; result: true };
   /** The owner's yes to all proposed tasks. `plan` is what was on screen: refused when it is another one by now. */
   "goals.start": { params: { goal_id: string; plan: string }; result: Goal };
   /** The owner's no to tasks proposed after the first plan. The rest of the goal goes on. */

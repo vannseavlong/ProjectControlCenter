@@ -113,6 +113,14 @@ const MIGRATIONS = [
     WHEN '' THEN (SELECT COALESCE(MAX(n), 0) FROM runs)
     ELSE COALESCE((SELECT MIN(n) - 1 FROM runs WHERE runs.session_id = sessions.session_id), 0) END;
   `,
+  `
+  CREATE TABLE projects (
+    id TEXT NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL,
+    folder TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL
+  ) STRICT;
+  `,
 ];
 
 /** The login that was there before accounts were. */

@@ -1,4 +1,4 @@
-import type { Account, AccountInfo, AgentEvent, Approval, Decision, EndedStatus, Goal, Run, RunEventRecord, RunStatus, Worktree } from "@pcc/protocol";
+import type { Account, AccountInfo, AgentEvent, Approval, Decision, EndedStatus, Goal, ProjectFolder, Run, RunEventRecord, RunStatus, Worktree } from "@pcc/protocol";
 
 /** How a portal message ended. Kept until the sheet has it. */
 export interface Outcome {
@@ -91,6 +91,11 @@ export interface LocalDb {
   getWorktree(agentId: string): Worktree | null;
   createWorktree(worktree: Worktree): void;
   deleteWorktree(agentId: string): void;
+
+  /** By name. */
+  listProjects(): ProjectFolder[];
+  createProject(project: ProjectFolder): void;
+  deleteProject(id: string): void;
 
   getGoal(id: string): Goal | null;
   /** Adds it, or replaces the one with this id. */

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { Account, AccountInfo, AgentEvent, Approval, ApprovalStatus, Goal, Run, Worktree } from "@pcc/protocol";
+import type { Account, AccountInfo, AgentEvent, Approval, ApprovalStatus, Goal, ProjectFolder, Run, Worktree } from "@pcc/protocol";
 import Database from "better-sqlite3";
 import { backUp } from "./backup";
 import { FIRST_ACCOUNT, LATEST, migrate } from "./migrations";
@@ -145,6 +145,9 @@ export function openLocalDb(path: string): LocalDb {
   );
   const removeWorktree = db.prepare<[string]>("DELETE FROM worktrees WHERE agent_id = ?");
 
+  const selectProjects = db.prepare<[], ProjectFolder>("SELECT id, name, folder, created_at FROM projects ORDER BY name COLLATE NOCASE, folder");
+  const insertProject = db.prepare<[ProjectFolder]>("INSERT INTO projects (id, name, folder, created_at) VALUES (@id, @name, @folder, @created_at)");
+  const removeProject = db.prepare<[string]>("DELETE FROM projects WHERE id = ?");
   const selectGoal = db.prepare<[string], { goal: string }>("SELECT goal FROM goals WHERE id = ?");
   const selectGoals = db.prepare<[], { goal: string }>("SELECT goal FROM goals ORDER BY n DESC");
   const upsertGoal = db.prepare<[string, string]>(
@@ -281,6 +284,9 @@ export function openLocalDb(path: string): LocalDb {
     createWorktree: (worktree) => void insertWorktree.run(worktree),
     deleteWorktree: (agentId) => void removeWorktree.run(agentId),
 
+    listProjects: () => selectProjects.all(),
+    createProject: (project) => void insertProject.run(project),
+    deleteProject: (id) => void removeProject.run(id),
     getGoal(id) {
       const row = selectGoal.get(id);
       return row ? (JSON.parse(row.goal) as Goal) : null;
